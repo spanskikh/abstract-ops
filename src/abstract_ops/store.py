@@ -1,20 +1,61 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import TypeVar
 
 import duckdb
 
 from abstract_ops.contracts import PolicyAuditVerdict
 
+_T = TypeVar("_T")
+_PATH_LOCKS_GUARD = threading.Lock()
+_PATH_LOCKS: dict[Path, threading.Lock] = {}
+_MAX_LOCK_RETRIES = 6
+_BASE_BACKOFF_SECONDS = 0.02
+
+
+def _lock_for_path(resolved_path: Path) -> threading.Lock:
+    with _PATH_LOCKS_GUARD:
+        lock = _PATH_LOCKS.get(resolved_path)
+        if lock is None:
+            lock = threading.Lock()
+            _PATH_LOCKS[resolved_path] = lock
+        return lock
+
 
 class PolicyAuditStore:
-    """Formal policy verification and CEGIS convergence audit log in DuckDB."""
+    """Thread-safe DuckDB audit log for Z3 verification and CEGIS benchmarks."""
 
     def __init__(self, db_path: str | Path = ":memory:") -> None:
-        self._conn = duckdb.connect(str(db_path))
-        self._conn.execute("SET memory_limit='512MB'; SET threads=2;")
-        self._conn.execute(
+        raw_path = str(db_path)
+        self._is_memory = raw_path == ":memory:"
+        self._conn: duckdb.DuckDBPyConnection | None = None
+
+        if self._is_memory:
+            self._db_path = ":memory:"
+            self._lock = threading.Lock()
+            self._conn = duckdb.connect(":memory:")
+            with self._lock:
+                self._configure_and_init(self._conn)
+        else:
+            resolved = Path(db_path).expanduser().resolve()
+            resolved.parent.mkdir(parents=True, exist_ok=True)
+            self._db_path = str(resolved)
+            self._lock = _lock_for_path(resolved)
+            self._run_with_conn(self._init_schema)
+
+    @staticmethod
+    def _configure_and_init(conn: duckdb.DuckDBPyConnection) -> None:
+        conn.execute("SET memory_limit='512MB'; SET threads=2;")
+        PolicyAuditStore._init_schema(conn)
+
+    @staticmethod
+    def _init_schema(conn: duckdb.DuckDBPyConnection) -> None:
+        conn.execute(
             """
             CREATE TABLE IF NOT EXISTS policy_audits (
                 ts TIMESTAMP DEFAULT current_timestamp,
@@ -26,7 +67,7 @@ class PolicyAuditStore:
             )
             """
         )
-        self._conn.execute(
+        conn.execute(
             """
             CREATE TABLE IF NOT EXISTS cegis_benchmarks (
                 ts TIMESTAMP DEFAULT current_timestamp,
@@ -41,24 +82,55 @@ class PolicyAuditStore:
             """
         )
 
+    def _run_with_conn(
+        self,
+        operation: Callable[[duckdb.DuckDBPyConnection], _T],
+    ) -> _T:
+        with self._lock:
+            if self._is_memory:
+                if self._conn is None:
+                    raise RuntimeError("In-memory PolicyAuditStore is closed")
+                return operation(self._conn)
+
+            last_exc: duckdb.IOException | None = None
+            for attempt in range(_MAX_LOCK_RETRIES):
+                conn: duckdb.DuckDBPyConnection | None = None
+                try:
+                    conn = duckdb.connect(self._db_path)
+                    conn.execute("SET memory_limit='512MB'; SET threads=2;")
+                    return operation(conn)
+                except duckdb.IOException as exc:
+                    last_exc = exc
+                    if attempt + 1 < _MAX_LOCK_RETRIES:
+                        time.sleep(_BASE_BACKOFF_SECONDS * (attempt + 1))
+                finally:
+                    if conn is not None:
+                        conn.close()
+            assert last_exc is not None
+            raise last_exc
+
     def record(self, verdict: PolicyAuditVerdict) -> None:
-        self._conn.execute(
-            """
-            INSERT INTO policy_audits (
-                policy_name, status, rule_count, violations_json, counterexample_json
+        def _insert(conn: duckdb.DuckDBPyConnection) -> None:
+            conn.execute(
+                """
+                INSERT INTO policy_audits (
+                    policy_name, status, rule_count,
+                    violations_json, counterexample_json
+                )
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                [
+                    verdict.policy_name,
+                    verdict.status,
+                    verdict.rule_count,
+                    json.dumps(verdict.violations, ensure_ascii=False),
+                    json.dumps(verdict.counterexample, ensure_ascii=False)
+                    if verdict.counterexample is not None
+                    else None,
+                ],
             )
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            [
-                verdict.policy_name,
-                verdict.status,
-                verdict.rule_count,
-                json.dumps(verdict.violations, ensure_ascii=False),
-                json.dumps(verdict.counterexample, ensure_ascii=False)
-                if verdict.counterexample is not None
-                else None,
-            ],
-        )
+
+        self._run_with_conn(_insert)
 
     def record_cegis_benchmark(
         self,
@@ -70,37 +142,49 @@ class PolicyAuditStore:
         mean_iterations: float,
         passed_gate: bool,
     ) -> None:
-        self._conn.execute(
-            """
-            INSERT INTO cegis_benchmarks (
-                suite_name,
-                total_specs,
-                false_sat_count,
-                converged_count,
-                max_iterations,
-                mean_iterations,
-                passed_gate
+        def _insert(conn: duckdb.DuckDBPyConnection) -> None:
+            conn.execute(
+                """
+                INSERT INTO cegis_benchmarks (
+                    suite_name,
+                    total_specs,
+                    false_sat_count,
+                    converged_count,
+                    max_iterations,
+                    mean_iterations,
+                    passed_gate
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    suite_name,
+                    total_specs,
+                    false_sat_count,
+                    converged_count,
+                    max_iterations,
+                    mean_iterations,
+                    passed_gate,
+                ],
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            [
-                suite_name,
-                total_specs,
-                false_sat_count,
-                converged_count,
-                max_iterations,
-                mean_iterations,
-                passed_gate,
-            ],
-        )
+
+        self._run_with_conn(_insert)
 
     def count_audits(self) -> int:
-        row = self._conn.execute("SELECT COUNT(*) FROM policy_audits").fetchone()
-        return int(row[0]) if row else 0
+        def _query(conn: duckdb.DuckDBPyConnection) -> int:
+            row = conn.execute("SELECT COUNT(*) FROM policy_audits").fetchone()
+            return int(row[0]) if row else 0
+
+        return self._run_with_conn(_query)
 
     def count_cegis_benchmarks(self) -> int:
-        row = self._conn.execute("SELECT COUNT(*) FROM cegis_benchmarks").fetchone()
-        return int(row[0]) if row else 0
+        def _query(conn: duckdb.DuckDBPyConnection) -> int:
+            row = conn.execute("SELECT COUNT(*) FROM cegis_benchmarks").fetchone()
+            return int(row[0]) if row else 0
+
+        return self._run_with_conn(_query)
 
     def close(self) -> None:
-        self._conn.close()
+        with self._lock:
+            if self._is_memory and self._conn is not None:
+                self._conn.close()
+                self._conn = None

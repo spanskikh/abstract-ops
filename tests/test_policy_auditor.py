@@ -120,7 +120,7 @@ async def test_policy_cegis_repairs_security_violation() -> None:
         nonlocal step
         step += 1
         if step == 1:
-            # Шаг 1: LLM забыла проверить mfa_verified == True
+            # Step 1: LLM omitted mfa_verified == True check
             bad_ruleset = {
                 "policy_name": "api-access",
                 "rules": [

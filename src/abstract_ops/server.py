@@ -6,17 +6,17 @@ from typing import Any
 from fastmcp import FastMCP
 
 from abstract_ops.cegis import run_policy_cegis
-from abstract_ops.contracts import RuleSetProposal
+from abstract_ops.contracts import DEFAULT_MAX_ITERS, RuleSetProposal
 from abstract_ops.store import PolicyAuditStore
 from abstract_ops.verifier import verify_policy_ruleset
 
 mcp = FastMCP("abstract-ops-auditor")
-DB_PATH = os.getenv("AUDIT_DB_PATH", "/app/data/abstract_audit.duckdb")
+DB_PATH = os.getenv("AUDIT_DB_PATH", "data/abstract_audit.duckdb")
 
 
 @mcp.tool()
 def audit_policy_ruleset(ruleset_json: dict[str, Any]) -> dict[str, object]:
-    """Формально проверяет набор правил (JSON RuleSetProposal) через Z3 SMT Solver."""
+    """Formally audit a JSON RuleSetProposal with the Z3 SMT solver."""
     proposal = RuleSetProposal.model_validate(ruleset_json)
     verdict = verify_policy_ruleset(proposal)
     store = PolicyAuditStore(DB_PATH)
@@ -28,9 +28,16 @@ def audit_policy_ruleset(ruleset_json: dict[str, Any]) -> dict[str, object]:
 
 
 @mcp.tool()
-async def synthesize_verified_policy(specification: str, max_iters: int = 5) -> dict[str, object]:
-    """Синтезирует формально непротиворечивую политику из ТЗ через CEGIS (Ollama + Z3)."""
-    res = await run_policy_cegis(specification=specification, db_path=DB_PATH, max_iters=max_iters)
+async def synthesize_verified_policy(
+    specification: str,
+    max_iters: int = DEFAULT_MAX_ITERS,
+) -> dict[str, object]:
+    """Synthesize a conflict-free policy from a spec via CEGIS (Ollama + Z3)."""
+    res = await run_policy_cegis(
+        specification=specification,
+        db_path=DB_PATH,
+        max_iters=max_iters,
+    )
     return {
         "converged": res.converged,
         "iterations": res.iterations,

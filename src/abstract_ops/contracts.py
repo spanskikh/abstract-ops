@@ -4,12 +4,14 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+DEFAULT_MAX_ITERS: int = 5
+
 FeatureName = Literal["clearance_level", "is_external", "amount", "mfa_verified"]
 CompareOp = Literal["==", "!=", "<", "<=", ">", ">="]
 
 
 class RuleCondition(BaseModel):
-    """Атомарный предикат над входным вектором контекста."""
+    """Atomic predicate over the input policy evaluation context."""
 
     field: FeatureName
     op: CompareOp
@@ -17,7 +19,7 @@ class RuleCondition(BaseModel):
 
 
 class PolicyRule(BaseModel):
-    """Декларативное правило доступа/андеррайтинга."""
+    """Declarative access-control or financial underwriting rule."""
 
     rule_id: str = Field(min_length=1, max_length=64)
     priority: int = Field(ge=1, le=100, default=10)
@@ -26,17 +28,18 @@ class PolicyRule(BaseModel):
 
 
 class RuleSetProposal(BaseModel):
-    """Набор политик, сгенерированный LLM или переданный на аудит."""
+    """Candidate policy rule set synthesized by an LLM or submitted for audit."""
 
     policy_name: str = Field(min_length=1, max_length=64)
     rules: list[PolicyRule] = Field(min_length=1, max_length=32)
 
 
 class PolicyAuditVerdict(BaseModel):
-    """Детерминированный отчёт Z3-аудитора с точными контрпримерами."""
+    """Deterministic Z3 auditor report with concrete counterexamples and unsat cores."""
 
     status: Literal["SAT", "UNSAT"]
     policy_name: str
     rule_count: int
     violations: list[str] = Field(default_factory=list)
     counterexample: dict[str, int | bool] | None = None
+    unsat_cores: list[list[str]] = Field(default_factory=list)

@@ -16,6 +16,48 @@ Access-control (RBAC) and financial underwriting policies routinely accumulate s
 - **Engineering Profile Dossier:** [`docs/ENGINEERING_PROFILE.md`](docs/ENGINEERING_PROFILE.md)
 - **Cluster Hub (SSoT):** [`spanskikh/spanskikh`](https://github.com/spanskikh/spanskikh)
 
+## Goal-Traceability Matrix
+
+| Explicit Business & Technical Goals | Implicit Constraints & Non-Claims | Success Criteria (Exit Gates) | Risks & Mitigations | Tests & Metrics |
+| :--- | :--- | :--- | :--- | :--- |
+| **Eliminate silent RBAC & underwriting policy backdoors** for security/CISO and risk-engineering teams by proving priority-ordered effective activation (`Z3`) and MFA enforcement before deployment. | **Local-first, zero paid cloud APIs;** fixed 4-field schema (`1..32` rules, `1 <= max_iters <= 20`), `O(N^2)` bound `< 50 ms`, non-root container (`audit_data` volume). **Non-Claims:** offline `MockTransport` verifies solver/loop plumbing (not live LLM accuracy); custom attribute schemas are out of scope for `v1.0.0`; provides engineering controls, not legal certification. | `0` false `SAT` verdicts across `180` adversarial + `Hypothesis` specs; `0` `ruff`/`mypy --strict` issues across `16` files; deterministic `unsat_core()` + counterexample witness on every `UNSAT` rule set; `100%` offline CI pass rate. | **Priority shadowing / `ALLOW`-`DENY` collision** -> Z3 effective activation `cond_i AND NOT OR_{p_k > p_i} cond_k`; **Duplicate `rule_id` crash** -> Pydantic uniqueness validator; **Concurrent `DuckDB` locks** -> per-path `threading.Lock` + `asyncio.to_thread`; **External MFA bypass** -> formal Z3 guardrail. | `54` offline + `1/1` live tests (`tests/test_policy_auditor.py`, `test_adversarial_cegis.py`, `test_bug008_priority_semantics.py`, `test_bug009_duckdb_concurrency.py`, `test_mcp_contracts.py`), `60` adversarial + `120` `Hypothesis` + `80` disjointness specs. |
+
+## External Demo Scenarios
+
+### Demo Track A: Business / Hiring Manager
+
+**Goal (60 seconds, zero external services):** Demonstrate how a security or underwriting lead catches an accidental MFA bypass or shadowed fraud rule before an AI-drafted access policy reaches production.
+
+1. **What fails without this gate:** An LLM or policy author adds a broad external-access rule missing an MFA requirement, or introduces a high-priority `ALLOW` rule that silently overrides a lower-priority fraud `DENY` rule—leaving production endpoints exposed without triggering syntax errors.
+2. **Run one self-contained offline check:** Execute `docker compose run --rm auditor` (or `.venv/bin/python -m abstract_ops.cegis --offline-demo`).
+3. **Inspect deterministic business evidence:** Iteration 1 rejects the unsafe policy (`status=UNSAT`) and prints the exact offending input vector (`is_external=true, mfa_verified=false`). Iteration 2 repairs the rule set, proves it safe (`status=SAT`, `violations=[]`), and logs the audit verdict locally—demonstrating measurable breach prevention with zero cloud API fees.
+
+### Demo Track B: Technical / Systems Architect
+
+Reproduce priority-ordered effective-activation `Z3` verification, `unsat_core()` extraction on a shadowed rule, `FastMCP` `stdio` inspection, and the strict offline QA gate:
+
+```bash
+# 1. Run standalone offline CEGIS repair loop (MockTransport + real Z3 + DuckDB)
+.venv/bin/python -m abstract_ops.cegis --offline-demo
+
+# 2. Prove priority shadowing & inspect Z3 unsat_core() directly via Python
+PYTHONPATH=src .venv/bin/python -c '
+from abstract_ops.contracts import Condition, PolicyRule, RuleSetProposal
+from abstract_ops.verifier import verify_policy_ruleset
+proposal = RuleSetProposal(policy_name="shadow-check", rules=[
+    PolicyRule(rule_id="hi_deny", priority=100, effect="DENY",
+        conditions=[Condition(field="amount", op=">", value=1000)]),
+    PolicyRule(rule_id="lo_allow", priority=10, effect="ALLOW",
+        conditions=[Condition(field="amount", op=">", value=5000),
+                    Condition(field="mfa_verified", op="==", value=True)]),
+])
+print(verify_policy_ruleset(proposal).model_dump_json(indent=2))
+'
+
+# 3. Verify static typing, lint, property fuzzing, and MCP stdio contracts
+.venv/bin/ruff check src tests && .venv/bin/mypy src tests --strict && .venv/bin/pytest -v -m "not integration"
+```
+
 ## Audit Pipeline Architecture
 
 ```mermaid
@@ -37,24 +79,40 @@ flowchart TD
 - **Effective `ALLOW`/`DENY` Ambiguity:** Overlapping opposite-effect rules at the same priority on reachable traffic, returning an exact counterexample input vector.
 - **Effective MFA Security Breach:** Formal proof that no external user (`is_external == True`) with `mfa_verified == False` can reach effective `ALLOW` (while properly honoring higher-priority `DENY` guards).
 
-## Fixed Domain Schema (`v0.10.x`) & JSON Example
+## Fixed Domain Schema (`v1.0.0`) & JSON Example
 
-In `v0.10.x`, `RuleSetProposal` (`src/abstract_ops/contracts.py`) validates unique `rule_id` values across `rules` (`1..32` rules) over a **fixed 4-field domain schema** (`clearance_level` int `1..5`, `amount` int `0..1_000_000`, `is_external` bool, `mfa_verified` bool) plus the built-in external-without-MFA invariant. Custom attribute schemas are out of scope for `v0.10.x`.
+In `v1.0.0`, `RuleSetProposal` (`src/abstract_ops/contracts.py`) validates unique `rule_id` values across `rules` (`1..32` rules) over a **fixed 4-field domain schema** (`clearance_level` int `1..5`, `amount` int `0..1_000_000`, `is_external` bool, `mfa_verified` bool) plus the built-in external-without-MFA invariant. Custom attribute schemas are out of scope for `v1.0.0`.
+
+Input (`RuleSetProposal` passed to `audit_policy_ruleset`):
 
 ```json
-// Input: RuleSetProposal (passed to audit_policy_ruleset)
 {
   "policy_name": "treasury-transfer",
-  "rules": [{
-    "rule_id": "allow_ext_missing_mfa", "priority": 10, "effect": "ALLOW",
-    "conditions": [{"field": "is_external", "op": "==", "value": true}]
-  }]
+  "rules": [
+    {
+      "rule_id": "allow_ext_missing_mfa",
+      "priority": 10,
+      "effect": "ALLOW",
+      "conditions": [{"field": "is_external", "op": "==", "value": true}]
+    }
+  ]
 }
-// Output: PolicyAuditVerdict (Z3 UNSAT with concrete witness)
+```
+
+Output (`PolicyAuditVerdict` — Z3 `UNSAT` with concrete witness):
+
+```json
 {
-  "status": "UNSAT", "policy_name": "treasury-transfer", "rule_count": 1,
+  "status": "UNSAT",
+  "policy_name": "treasury-transfer",
+  "rule_count": 1,
   "violations": ["Security invariant violated by 'allow_ext_missing_mfa': ..."],
-  "counterexample": {"clearance_level": 1, "is_external": true, "amount": 0, "mfa_verified": false},
+  "counterexample": {
+    "clearance_level": 1,
+    "is_external": true,
+    "amount": 0,
+    "mfa_verified": false
+  },
   "unsat_cores": []
 }
 ```

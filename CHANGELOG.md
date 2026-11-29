@@ -2,6 +2,16 @@
 
 All notable changes and formal Change Requests (CRs) for `abstract-ops` are documented in this file.
 
+## [1.0.0] - 2026-11-29 — CR-034: Release v1.0.0 Cluster Version Sync & Contract Parity
+### Objective & Risk Mitigated
+- **Closed Residual Risk:** Synchronized v1.0.0 version freeze and CycloneDX SBOM / MCP contract parity for the spanskikh/sandbox-init Release Evidence Bundle (CR-034).
+- **Traceability:** Change Request `CR-034` (`FEAT-008`), `CAPA-011` (`pyproject.toml` bumped to `1.0.0`, `tests/test_sbom_and_contracts.py`, `docs/ENGINEERING_PROFILE.md`, `CHANGELOG.md`).
+
+### Verification Evidence
+- `./scripts/run_logged.sh v100_ruff -- .venv/bin/ruff check src tests`: `All checks passed!` (`EXIT_CODE: 0`).
+- `./scripts/run_logged.sh v100_mypy -- .venv/bin/mypy src tests --strict`: `Success: no issues found in 16 source files` (`EXIT_CODE: 0`).
+- `./scripts/run_logged.sh v100_pytest -- .venv/bin/pytest -v -m "not integration"`: `54 passed, 1 deselected` (`EXIT_CODE: 0`).
+
 ## [0.10.2] - 2026-11-29 — BUG-013, CAPA-015 & CAPA-016: Unique `rule_id` Validation, Bounded Async CEGIS, Packaging/Docker Hardening & Doc Sync
 ### Objective & Risk Mitigated
 - **Closed Residual Risk (`BUG-013`):** Added a `Pydantic v2` `@model_validator(mode="after")` on `RuleSetProposal` rejecting duplicate `rule_id` values before `Z3` compilation (eliminating unhandled `z3.Z3Exception` duplicate tracking literal crashes in `verify_policy_ruleset`), enforced `1 <= max_iters <= 20` bounds in `server.py::synthesize_verified_policy`, and offloaded synchronous `PolicyAuditStore.record()` writes via `await asyncio.to_thread(store.record, verdict)` in `cegis.py::run_policy_cegis`.

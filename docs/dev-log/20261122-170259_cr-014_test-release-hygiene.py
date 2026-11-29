@@ -11,7 +11,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 # Forbidden patterns in tracked repository files prior to public release
 FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("WORKSTATION_HOME_PATH", re.compile(r"/home/" r"serg(?:/|\b)")),
+    ("WORKSTATION_HOME_PATH", re.compile(r"/(?:home|Users)/[A-Za-z0-9._-]+/")),
     ("PRIVATE_KEY_HEADER", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----")),
     ("OPENAI_OR_SK_TOKEN", re.compile(r"\bsk-[A-Za-z0-9]{20,}\b")),
     ("GITHUB_PAT_TOKEN", re.compile(r"\b(?:ghp|gho|github_pat)_[A-Za-z0-9_]{20,}\b")),
@@ -92,7 +92,10 @@ def test_staged_ci_and_publish_script_ready_for_public_promotion() -> None:
 @pytest.mark.parametrize(
     ("code", "sample"),
     [
-        ("WORKSTATION_HOME_PATH", "ARTIFACT: /home/" + "serg/projects/sandbox-init/logs/run.log"),
+        (
+            "WORKSTATION_HOME_PATH",
+            "ARTIFACT: /home/" + "devuser/projects/sandbox-init/logs/run.log",
+        ),
         ("PRIVATE_KEY_HEADER", "-----BEGIN OPENSSH " + "PRIVATE KEY-----"),
         ("OPENAI_OR_SK_TOKEN", "api_key = 'sk-" + "proj1234567890abcdefghij'"),
         ("GITHUB_PAT_TOKEN", "token = 'ghp_" + "1234567890abcdefghijklmnop'"),

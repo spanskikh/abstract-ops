@@ -28,4 +28,4 @@ RUN pip install --upgrade pip \
 
 USER appuser
 
-CMD ["python", "-m", "abstract_ops.cegis", "--offline-demo"]
+CMD ["python", "-m", "abstract_ops.cegis"]

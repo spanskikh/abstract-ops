@@ -224,13 +224,17 @@ def main(argv: list[str] | None = None) -> None:
         "3) Any transfer with amount > 50000 is DENIED (priority 10)."
     )
     db = os.getenv("AUDIT_DB_PATH", "data/abstract_audit.duckdb")
+    ollama_url = os.getenv("OLLAMA_URL", DEFAULT_OLLAMA_URL)
+    model = os.getenv("OLLAMA_MODEL", DEFAULT_MODEL)
     transport = _build_offline_demo_transport() if offline else None
-    mode = "OFFLINE MOCK-TRANSPORT DEMO" if offline else f"LIVE OLLAMA ({DEFAULT_MODEL})"
+    mode = "OFFLINE MOCK-TRANSPORT DEMO" if offline else f"LIVE OLLAMA ({model})"
     res = asyncio.run(
         run_policy_cegis(
             spec,
             db_path=db,
             max_iters=DEFAULT_MAX_ITERS,
+            ollama_url=ollama_url,
+            model=model,
             transport=transport,
         )
     )

@@ -12,7 +12,7 @@ services:
     volumes:
       - audit_data:/app/data
     mem_limit: 1g
-    command: ["python", "-m", "abstract_ops.cegis", "--offline-demo"]
+    command: ["python", "-m", "abstract_ops.cegis"]
 
 volumes:
   audit_data:

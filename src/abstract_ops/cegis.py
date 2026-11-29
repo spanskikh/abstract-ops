@@ -98,7 +98,7 @@ async def run_policy_cegis(
 
                 last_ruleset = ruleset
                 verdict = verify_policy_ruleset(ruleset)
-                store.record(verdict)
+                await asyncio.to_thread(store.record, verdict)
                 history.append(verdict)
 
                 if verdict.status == "SAT":

@@ -2,6 +2,26 @@
 
 All notable changes and formal Change Requests (CRs) for `abstract-ops` are documented in this file.
 
+## [0.10.2] - 2026-11-29 — BUG-013, CAPA-015 & CAPA-016: Unique `rule_id` Validation, Bounded Async CEGIS, Packaging/Docker Hardening & Doc Sync
+### Objective & Risk Mitigated
+- **Closed Residual Risk (`BUG-013`):** Added a `Pydantic v2` `@model_validator(mode="after")` on `RuleSetProposal` rejecting duplicate `rule_id` values before `Z3` compilation (eliminating unhandled `z3.Z3Exception` duplicate tracking literal crashes in `verify_policy_ruleset`), enforced `1 <= max_iters <= 20` bounds in `server.py::synthesize_verified_policy`, and offloaded synchronous `PolicyAuditStore.record()` writes via `await asyncio.to_thread(store.record, verdict)` in `cegis.py::run_policy_cegis`.
+- **Closed Residual Risk (`CAPA-015`):** Added explicit PEP 517 `[build-system]` (`setuptools>=68`, `setuptools.build_meta`) and `[tool.setuptools.packages.find]` (`where = ["src"]`) to `pyproject.toml` (bumped to `0.10.2`), replaced the Linux root-owned `./data:/app/data` bind mount in `docker-compose.yml` with named volume `audit_data:/app/data` plus `extra_hosts: ["host.docker.internal:host-gateway"]`, updated `Dockerfile` to include `CHANGELOG.md`, `docs/`, `scripts/`, and `.github/` for container QA gates, and added a non-`.git` filesystem fallback to `tests/test_release_hygiene.py`.
+- **Closed Residual Risk (`CAPA-016`):** Replaced the hardcoded local workstation username regex in `tests/test_release_hygiene.py` with generic `r"/(?:home|Users)/[A-Za-z0-9._-]+/"` tested against synthetic fixtures, standardized `tests/test_docs_quality.py` on `OLLAMA_URL`, added a compact `RuleSetProposal` JSON example, fixed 4-field schema disclosure, and `python -m abstract_ops.server` command to `README.md`, synced `docs/ARCHITECTURE.md`, and corrected MCP tool names, file/test counts, `spanskikh/spanskikh` SSoT links, and the `httpx.MockTransport` vs. live `Ollama` disclaimer in `docs/ENGINEERING_PROFILE.md`.
+- **Traceability:** `BUG-013`, `CAPA-015`, `CAPA-016`, `CAPA-011` (`pyproject.toml` bumped to `0.10.2`).
+
+### Added & Changed
+- `src/abstract_ops/contracts.py`, `src/abstract_ops/server.py`, `src/abstract_ops/cegis.py`: Unique `rule_id` `@model_validator`, `1 <= max_iters <= 20` guard on `synthesize_verified_policy`, and `asyncio.to_thread(store.record, verdict)` offloading.
+- `tests/test_bug008_priority_semantics.py`: Added `BUG-013` regression tests for duplicate `rule_id` rejection, out-of-bounds `max_iters` rejection, and `asyncio.to_thread` offloading.
+- `pyproject.toml`, `Dockerfile`, `docker-compose.yml`, `.dockerignore`, `.github/workflows/ci.yml`: PEP 517 build metadata, `0.10.2` version bump, named Docker volume `audit_data:/app/data`, Linux `host-gateway`, container QA assets, and `/Users/` SBOM hygiene check.
+- `tests/test_release_hygiene.py`, `tests/test_docs_quality.py`, `tests/test_sbom_and_contracts.py`: Generic `/(?:home|Users)/[A-Za-z0-9._-]+/` leak regex with synthetic fixtures and non-`.git` fallback, `OLLAMA_URL` alignment, and `0.10.2` version parity assertion.
+- `README.md`, `docs/ARCHITECTURE.md`, `docs/ENGINEERING_PROFILE.md`, `CHANGELOG.md`: Compact `RuleSetProposal` JSON example, fixed 4-field domain disclosure, MCP server command, `v0.10.2` ADR sync, accurate MCP tool names/counts, SSoT links, and explicit mock-vs-live disclaimer.
+
+### Verification Evidence
+- `./scripts/run_logged.sh v0102_ruff -- .venv/bin/ruff check src tests`: `All checks passed!` (`EXIT_CODE: 0`).
+- `./scripts/run_logged.sh v0102_mypy -- .venv/bin/mypy src tests --strict`: `Success: no issues found in 16 source files` (`EXIT_CODE: 0`).
+- `./scripts/run_logged.sh v0102_pytest -- .venv/bin/pytest -v -m "not integration"`: `54 passed, 1 deselected` (`EXIT_CODE: 0`).
+- `PYTHONPATH=src AUDIT_DB_PATH=:memory: .venv/bin/python -m abstract_ops.cegis --offline-demo`: `Converged: True in 2 iteration(s)` (`OFFLINE MOCK-TRANSPORT DEMO`).
+
 ## [0.10.1] - 2026-11-29 — BUG-008, BUG-009, CAPA-014 & FEAT-011: Priority-Ordered Z3 Semantics, DuckDB Concurrency, Hygiene & Standalone Onboarding
 ### Objective & Risk Mitigated
 - **Closed Residual Risk (`BUG-008`):** Replaced independent pairwise rule checks with priority-ordered effective activation (`cond_i AND NOT OR_{p_k > p_i} cond_k`) in `src/abstract_ops/verifier.py`, catching unequal-priority `ALLOW`/`DENY` shadowing, intermediate opposite-effect interception, and extracting real `Z3` `unsat_core()` labels alongside concrete counterexamples; aligned `DEFAULT_MAX_ITERS = 5` across `contracts.py`, `cegis.py`, and `server.py`.

@@ -1,6 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 import inspect
+from collections.abc import Callable
+from typing import Any
+
+import httpx
+import pytest
+from pydantic import ValidationError
 
 from abstract_ops import cegis, contracts, server
 from abstract_ops.contracts import PolicyRule, RuleCondition, RuleSetProposal
@@ -180,3 +187,103 @@ def test_max_iters_default_consistent_across_modules() -> None:
     assert expected == cegis_default == server_default
     main_src = inspect.getsource(cegis.main)
     assert "max_iters=4" not in main_src
+
+
+def test_duplicate_rule_id_rejected_before_z3() -> None:
+    """BUG-013: duplicate rule_id fails Pydantic validation instead of Z3 crash."""
+    payload: dict[str, Any] = {
+        "policy_name": "duplicate-id-policy",
+        "rules": [
+            {
+                "rule_id": "dup_rule",
+                "priority": 30,
+                "effect": "ALLOW",
+                "conditions": [
+                    {"field": "is_external", "op": "==", "value": False},
+                    {"field": "clearance_level", "op": ">=", "value": 3},
+                ],
+            },
+            {
+                "rule_id": "dup_rule",
+                "priority": 20,
+                "effect": "DENY",
+                "conditions": [
+                    {"field": "amount", "op": ">", "value": 100_000},
+                ],
+            },
+            {
+                "rule_id": "lower_rule",
+                "priority": 10,
+                "effect": "ALLOW",
+                "conditions": [
+                    {"field": "is_external", "op": "==", "value": False},
+                    {"field": "clearance_level", "op": ">=", "value": 4},
+                ],
+            },
+        ],
+    }
+    with pytest.raises(ValidationError, match="Duplicate rule_id"):
+        RuleSetProposal.model_validate(payload)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad_iters", [-5, 0, 21, 100])
+async def test_synthesize_verified_policy_rejects_out_of_bounds_max_iters(
+    bad_iters: int,
+) -> None:
+    """BUG-013: synthesize_verified_policy enforces 1 <= max_iters <= 20."""
+    server_fn = getattr(
+        server.synthesize_verified_policy,
+        "fn",
+        server.synthesize_verified_policy,
+    )
+    with pytest.raises(ValueError, match="max_iters must be between 1 and 20"):
+        await server_fn(specification="Allow internal level 3", max_iters=bad_iters)
+
+
+@pytest.mark.asyncio
+async def test_run_policy_cegis_offloads_store_record_to_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BUG-013: run_policy_cegis offloads DuckDB record() via asyncio.to_thread."""
+    recorded_via_thread: list[str] = []
+    real_to_thread = asyncio.to_thread
+
+    async def _spy_to_thread(
+        func: Callable[..., Any],
+        /,
+        *args: Any,
+        **kwargs: Any,
+    ) -> Any:
+        recorded_via_thread.append(getattr(func, "__name__", str(func)))
+        return await real_to_thread(func, *args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "to_thread", _spy_to_thread)
+
+    sat_payload = {
+        "policy_name": "thread-offload-check",
+        "rules": [
+            {
+                "rule_id": "allow_internal_mfa",
+                "priority": 10,
+                "effect": "ALLOW",
+                "conditions": [
+                    {"field": "is_external", "op": "==", "value": False},
+                    {"field": "mfa_verified", "op": "==", "value": True},
+                ],
+            }
+        ],
+    }
+
+    def _handler(_request: httpx.Request) -> httpx.Response:
+        content = RuleSetProposal.model_validate(sat_payload).model_dump_json()
+        return httpx.Response(200, json={"message": {"content": content}})
+
+    res = await cegis.run_policy_cegis(
+        specification="Allow internal MFA",
+        db_path=":memory:",
+        max_iters=2,
+        transport=httpx.MockTransport(_handler),
+    )
+    assert res.converged is True
+    assert "record" in recorded_via_thread

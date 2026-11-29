@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 DEFAULT_MAX_ITERS: int = 5
 
@@ -32,6 +32,19 @@ class RuleSetProposal(BaseModel):
 
     policy_name: str = Field(min_length=1, max_length=64)
     rules: list[PolicyRule] = Field(min_length=1, max_length=32)
+
+    @model_validator(mode="after")
+    def _ensure_unique_rule_ids(self) -> RuleSetProposal:
+        seen: set[str] = set()
+        duplicates: list[str] = []
+        for rule in self.rules:
+            if rule.rule_id in seen and rule.rule_id not in duplicates:
+                duplicates.append(rule.rule_id)
+            seen.add(rule.rule_id)
+        if duplicates:
+            joined = ", ".join(duplicates)
+            raise ValueError(f"Duplicate rule_id values are not allowed: {joined}")
+        return self
 
 
 class PolicyAuditVerdict(BaseModel):

@@ -1,4 +1,9 @@
 data/
+logs/
+audits/
+.venv/
+.env
+.env.*
 .git/
 __pycache__/
 *.py[cod]

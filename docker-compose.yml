@@ -7,7 +7,12 @@ services:
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5-coder:7b}
       OFFLINE_DEMO: ${OFFLINE_DEMO:-1}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
-      - ./data:/app/data
+      - audit_data:/app/data
     mem_limit: 1g
     command: ["python", "-m", "abstract_ops.cegis", "--offline-demo"]
+
+volumes:
+  audit_data:

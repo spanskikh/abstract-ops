@@ -37,9 +37,31 @@ flowchart TD
 - **Effective `ALLOW`/`DENY` Ambiguity:** Overlapping opposite-effect rules at the same priority on reachable traffic, returning an exact counterexample input vector.
 - **Effective MFA Security Breach:** Formal proof that no external user (`is_external == True`) with `mfa_verified == False` can reach effective `ALLOW` (while properly honoring higher-priority `DENY` guards).
 
+## Fixed Domain Schema (`v0.10.x`) & JSON Example
+
+In `v0.10.x`, `RuleSetProposal` (`src/abstract_ops/contracts.py`) validates unique `rule_id` values across `rules` (`1..32` rules) over a **fixed 4-field domain schema** (`clearance_level` int `1..5`, `amount` int `0..1_000_000`, `is_external` bool, `mfa_verified` bool) plus the built-in external-without-MFA invariant. Custom attribute schemas are out of scope for `v0.10.x`.
+
+```json
+// Input: RuleSetProposal (passed to audit_policy_ruleset)
+{
+  "policy_name": "treasury-transfer",
+  "rules": [{
+    "rule_id": "allow_ext_missing_mfa", "priority": 10, "effect": "ALLOW",
+    "conditions": [{"field": "is_external", "op": "==", "value": true}]
+  }]
+}
+// Output: PolicyAuditVerdict (Z3 UNSAT with concrete witness)
+{
+  "status": "UNSAT", "policy_name": "treasury-transfer", "rule_count": 1,
+  "violations": ["Security invariant violated by 'allow_ext_missing_mfa': ..."],
+  "counterexample": {"clearance_level": 1, "is_external": true, "amount": 0, "mfa_verified": false},
+  "unsat_cores": []
+}
+```
+
 ## Standalone Offline Quickstart & Demo (No Paid API Keys Required)
 
-Run the standalone offline CEGIS demo directly with Docker Compose (builds from `python:3.12-slim` as non-root `USER appuser`, zero external cluster network or Ollama required):
+Run the standalone offline CEGIS demo directly with Docker Compose (builds from `python:3.12-slim` as non-root `USER appuser` using named volume `audit_data:/app/data` and `host.docker.internal:host-gateway`, zero external cluster network or Ollama required):
 
 ```bash
 docker compose build auditor
@@ -67,7 +89,7 @@ Run the full offline verification gate:
 
 ```bash
 .venv/bin/ruff check src tests
-.venv/bin/mypy --strict src
+.venv/bin/mypy src tests --strict
 .venv/bin/pytest -v -m "not integration"
 ```
 
@@ -92,8 +114,16 @@ To avoid conflating deterministic test harnesses with stochastic LLM inference (
 
 ## MCP Tools (`FastMCP` / `stdio`)
 
-- `audit_policy_ruleset(ruleset_json)` — Deterministic `Z3` verification of a `RuleSetProposal` payload with `DuckDB` audit persistence.
-- `synthesize_verified_policy(specification, max_iters=5)` — Bounded CEGIS policy synthesis (`DEFAULT_MAX_ITERS = 5`) returning convergence status, final `Z3` verdict, and verified rule set.
+Launch the `FastMCP` `stdio` server directly:
+
+```bash
+.venv/bin/python -m abstract_ops.server
+```
+
+Exposed tools:
+
+- `audit_policy_ruleset(ruleset_json)` — Deterministic `Z3` verification of a `RuleSetProposal` payload (validating unique `rule_id`s across the fixed 4-field schema) with `DuckDB` audit persistence.
+- `synthesize_verified_policy(specification, max_iters=5)` — Bounded CEGIS policy synthesis (`DEFAULT_MAX_ITERS = 5`, enforcing `1 <= max_iters <= 20` and offloading `DuckDB` writes via `asyncio.to_thread`) returning convergence status, final `Z3` verdict, and verified rule set.
 
 ## Cluster Governance & Release Process (Single Source of Truth)
 

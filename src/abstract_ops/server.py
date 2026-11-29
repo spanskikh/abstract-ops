@@ -33,6 +33,8 @@ async def synthesize_verified_policy(
     max_iters: int = DEFAULT_MAX_ITERS,
 ) -> dict[str, object]:
     """Synthesize a conflict-free policy from a spec via CEGIS (Ollama + Z3)."""
+    if isinstance(max_iters, bool) or not (1 <= max_iters <= 20):
+        raise ValueError(f"max_iters must be between 1 and 20, got {max_iters}")
     res = await run_policy_cegis(
         specification=specification,
         db_path=DB_PATH,

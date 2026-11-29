@@ -14,9 +14,12 @@ WORKDIR /app
 RUN groupadd --gid 10001 appuser \
     && useradd --uid 10001 --gid appuser --create-home --shell /bin/bash appuser
 
-COPY pyproject.toml README.md ./
+COPY pyproject.toml README.md CHANGELOG.md ./
 COPY src/ ./src/
 COPY tests/ ./tests/
+COPY docs/ ./docs/
+COPY scripts/ ./scripts/
+COPY .github/ ./.github/
 
 RUN pip install --upgrade pip \
     && pip install --no-cache-dir -e ".[dev]" \

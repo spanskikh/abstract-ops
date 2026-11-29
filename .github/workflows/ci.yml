@@ -43,7 +43,7 @@ jobs:
 
       - name: Verify CycloneDX SBOM schema & hygiene
         run: |
-          python -c 'import json; d=json.load(open("sbom.cdx.json")); assert d["bomFormat"]=="CycloneDX"; names={c["name"] for c in d["components"]}; assert {"z3-solver","pydantic"}.issubset(names); assert "/home/" not in json.dumps(d)'
+          python -c 'import json; d=json.load(open("sbom.cdx.json")); raw=json.dumps(d); assert d["bomFormat"]=="CycloneDX"; names={c["name"] for c in d["components"]}; assert {"z3-solver","pydantic"}.issubset(names); assert "/home/" not in raw and "/Users/" not in raw'
 
       - name: Upload CycloneDX SBOM artifact
         uses: actions/upload-artifact@v4

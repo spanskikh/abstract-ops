@@ -11,28 +11,28 @@
 ## 2. Frameworks and Libraries
 | Layer | Technology | Version / Spec | Role in `abstract-ops` |
 | :--- | :--- | :--- | :--- |
-| **Formal Solver** | `z3-solver` | `>=4.13.0` | Encodes policy predicates, proves rule subsumption/conflict, generates counterexample models. |
-| **Contracts & AST** | `pydantic` | `>=2.9.0` (v2) | Typed policy AST nodes, repair traces, and `CEGIS` convergence certificates. |
-| **Agent Protocol** | `fastmcp` | `>=2.0.0` | Exposes `audit_policy` and `repair_policy` tools over `stdio` JSON-RPC contracts. |
-| **Telemetry Store** | `duckdb` | `>=1.1.0` | Persists `CEGIS` iteration logs, counterexample witnesses, and fuzzing campaign metrics. |
-| **Fuzzing & QA** | `hypothesis`, `pytest`, `mypy`, `ruff` | Python `>=3.12` | Property-based adversarial policy generation (`180` specs), `--strict` typing across `13` files. |
+| **Formal Solver** | `z3-solver` | `>=4.13.0` | Encodes priority-ordered effective activation, proves rule subsumption/conflict, extracts `unsat_core()` labels and counterexample models. |
+| **Contracts & AST** | `pydantic` | `>=2.9.0` (v2) | Typed 4-field policy AST nodes, unique `rule_id` validation (`BUG-013`), and structured `PolicyAuditVerdict` payloads. |
+| **Agent Protocol** | `fastmcp` | `>=2.0.0` | Exposes `audit_policy_ruleset` and `synthesize_verified_policy` tools over `stdio` JSON-RPC (`python -m abstract_ops.server`). |
+| **Telemetry Store** | `duckdb` | `>=1.1.0` | Thread-safe, `asyncio.to_thread`-offloaded audit log for `Z3` verdicts and `CEGIS` benchmark records. |
+| **Fuzzing & QA** | `hypothesis`, `pytest`, `mypy`, `ruff` | Python `>=3.12` | Property-based adversarial policy generation (`180` specs), `--strict` typing across `16` source files (`src/` + `tests/`). |
 
 ## 3. Dev Tools and Environment
-- **Workstation & Cluster Runtime:** Calculate Linux Desktop (KDE, Kernel `6.18+`) on Intel Core i5-9500 (6C/6T, AVX2, `24 GiB` / `16 GiB` RAM), executing deterministic offline verification loops.
-- **Local LLM & Diagnostic Tooling:** Local `Ollama` runtime (`127.0.0.1:11434`) for documentation rubric checks; `Mermaid` state/flow diagrams for `CEGIS` loop visualization.
-- **CI/CD & Supply Chain:** GitHub Actions pipeline running `ruff`, `mypy --strict`, `pytest -m "not integration"`, and `CycloneDX` SBOM artifact export.
+- **Workstation & Cluster Runtime:** Calculate Linux Desktop (KDE, Kernel `6.18+`) on Intel Core i5-9500 (6C/6T, AVX2, `24 GiB` / `16 GiB` RAM), executing deterministic offline verification loops; standalone `python:3.12-slim` non-root Docker Compose packaging with named volume `audit_data:/app/data`.
+- **Local LLM & Diagnostic Tooling:** Local `Ollama` runtime (`OLLAMA_URL`, default `http://127.0.0.1:11434`) for live policy synthesis and documentation rubric checks; `Mermaid` state/flow diagrams for `CEGIS` loop visualization.
+- **CI/CD & Supply Chain:** GitHub Actions pipeline (`.github/workflows/ci.yml`) running `ruff check src tests`, `mypy src tests --strict`, `pytest -v -m "not integration"`, and PEP 610-sanitized `CycloneDX` SBOM artifact export.
 
 ## 4. Processes and Procedures
-- **Closed-Loop `CEGIS` Audit Protocol:** Every policy mutation must pass a bounded `CEGIS` loop (`max_iterations`) and emit a machine-verifiable `SAT` witness before acceptance.
-- **Zero-Trust LLM Boundary:** Any LLM-proposed policy patch is treated strictly as an unverified candidate and must clear `Pydantic v2` schema parsing plus `Z3` formal verification.
-- **Traceable CR & Release Governance:** Synchronized updates across `RELEASES.md`, `CHANGELOG.md`, `docs/ARCHITECTURE.md`, and `docs/releases/vX.Y.Z-retrospective.md` gated by `tests/test_release_hygiene.py`.
+- **Closed-Loop `CEGIS` Audit Protocol:** Every policy synthesis request runs inside a bounded `CEGIS` loop (`DEFAULT_MAX_ITERS = 5`, MCP guard `1 <= max_iters <= 20`) and requires a `Z3` `SAT` verdict before promotion; unverified candidates fail closed (`converged=False`).
+- **Zero-Trust LLM Boundary:** Any LLM-proposed `RuleSetProposal` is treated strictly as an untrusted candidate and must pass `Pydantic v2` schema + unique `rule_id` validation plus `Z3` priority-ordered verification.
+- **Traceable CR & SSoT Release Governance:** Local release history (`CHANGELOG.md`) and design records (`docs/ARCHITECTURE.md`) synchronize with the central cluster Single Source of Truth in [`spanskikh/spanskikh`](https://github.com/spanskikh/spanskikh) ([`DEVPROCESS.md`](https://github.com/spanskikh/spanskikh/blob/main/DEVPROCESS.md), [`RELEASES.md`](https://github.com/spanskikh/spanskikh/blob/main/RELEASES.md), [`docs/DEFECTS_AND_CAPA.md`](https://github.com/spanskikh/spanskikh/blob/main/docs/DEFECTS_AND_CAPA.md), [`docs/releases/`](https://github.com/spanskikh/spanskikh/tree/main/docs/releases)), enforced by `tests/test_docs_quality.py` and `tests/test_release_hygiene.py`.
 
 ## 5. Test Approach, Tools, Environment & Metrics
 - **Verification Pyramid:**
-  1. *Adversarial & Property Fuzzing:* `Hypothesis` property suites generating contradictory, cyclic, and boundary rule sets.
-  2. *Formal `CEGIS` Convergence Tests:* Deterministic verification that broken rule sets converge to `SAT` or fail closed cleanly within iteration bounds.
-  3. *MCP `stdio` & Doc Quality Gates:* End-to-end JSON-RPC tool contract verification + AST/regex documentation auditor.
-- **Empirical Baseline Metrics (`v0.6.0` -> `v0.7.0`):**
-  - **False `SAT` Rate:** `0` false `SAT` verdicts across `180` adversarial and property-based policy specifications (`0.0%` escape rate).
-  - **Repair Convergence:** Median `2`-iteration `CEGIS` convergence on conflicting/shadowed rule sets.
-  - **Offline Fast Suite:** `32 passed` (`< 4.0 s`), `0` `mypy --strict` errors across `13` source files.
+  1. *Adversarial & Property Fuzzing:* `60` deterministic adversarial specs (`src/abstract_ops/adversarial.py`) + `120` `Hypothesis` property fuzzing cases (`tests/test_adversarial_cegis.py`) + `80` threshold-disjointness property cases (`tests/test_policy_auditor.py`).
+  2. *Priority Semantics, Input Guards & Concurrency:* Regression suites (`test_bug008_priority_semantics.py`, `test_bug009_duckdb_concurrency.py`) verifying effective activation, `unsat_core()` labels, duplicate `rule_id` rejection, `max_iters` bounds, `asyncio.to_thread` offloading, and multi-threaded `DuckDB` writes.
+  3. *MCP `stdio`, SBOM & Doc Quality Gates:* End-to-end `FastMCP` `stdio` JSON-RPC contracts, two-run `CycloneDX` SBOM reproducibility, full-tree `*.md`/`*.py` Cyrillic/hygiene checks, and generic path-leak scanning.
+- **Empirical Baseline Metrics (`v0.10.2`):**
+  - **Deterministic `Z3` False `SAT` Rate:** `0` false `SAT` verdicts across `180` adversarial and `Hypothesis` policy specifications (`0.0%` escape rate against the real `Z3` SMT verifier).
+  - **Mock-Transport CI vs. Live `Ollama` Disclaimer:** The `2`-iteration `CEGIS` repair metric in `test_adversarial_cegis.py` and `--offline-demo` executes against deterministic `httpx.MockTransport` fixtures to verify verifier soundness, counterexample feedback injection, and `DuckDB` persistence in CI — it does **not** measure live LLM synthesis accuracy. Live local `Ollama` (`qwen2.5-coder:7b`, `temperature=0.0`, `DEFAULT_MAX_ITERS = 5`) runs are stochastic (`1..5` iterations or fail-closed `converged=False`).
+  - **Offline Fast Suite:** `54 passed, 1 deselected`, `0` `ruff` errors, `0` `mypy --strict` errors across `16` source files (`src/` + `tests/`).

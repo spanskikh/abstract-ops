@@ -17,6 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_TOOLS: dict[str, set[str]] = {
     "audit_policy_ruleset": {"ruleset_json"},
     "synthesize_verified_policy": {"specification"},
+    "abstract_verify_cbom_pqc_readiness": {"cbom_json"},
 }
 
 HARNESS_ENTRYPOINT = textwrap.dedent(

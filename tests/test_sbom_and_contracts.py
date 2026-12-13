@@ -47,7 +47,11 @@ CLUSTER_CONTRACTS: tuple[ServiceContract, ...] = (
         llm_ram_gb=4,
         db_ram_gb=1,
         reserve_gb=4,
-        tools=("audit_policy_ruleset", "synthesize_verified_policy"),
+        tools=(
+            "audit_policy_ruleset",
+            "synthesize_verified_policy",
+            "abstract_verify_cbom_pqc_readiness",
+        ),
     ),
     ServiceContract(
         name="interview-ops",
@@ -159,17 +163,17 @@ def test_cross_cluster_z3_budget_and_namespace_disjointness() -> None:
     assert _verify_cluster_budget_z3(overloaded_rhino) == z3.unsat
 
     all_tools = [tool for svc in CLUSTER_CONTRACTS for tool in svc.tools]
-    assert len(all_tools) == len(set(all_tools)) == 19
+    assert len(all_tools) == len(set(all_tools)) == 20
 
     for svc in CLUSTER_CONTRACTS:
         candidate = REPO_ROOT.parent / svc.name
         if not candidate.is_dir():
             continue
         meta = tomllib.loads((candidate / "pyproject.toml").read_text(encoding="utf-8"))
-        allowed_versions = {"0.10.0", "0.10.1", "0.10.2", "1.0.0"}
+        allowed_versions = {"0.10.0", "0.10.1", "0.10.2", "1.0.0", "2.0.0"}
         assert meta["project"]["version"] in allowed_versions
         if svc.name == "abstract-ops":
-            assert meta["project"]["version"] == "1.0.0"
+            assert meta["project"]["version"] == "2.0.0"
         assert meta["project"]["requires-python"] == ">=3.12"
         mcp_test = candidate / "tests/test_mcp_contracts.py"
         if mcp_test.is_file():

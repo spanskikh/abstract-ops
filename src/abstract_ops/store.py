@@ -9,6 +9,7 @@ from typing import TypeVar
 
 import duckdb
 
+from abstract_ops.cbom_contracts import MigrationReadinessRow, PqcAuditVerdict
 from abstract_ops.contracts import PolicyAuditVerdict
 
 _T = TypeVar("_T")
@@ -78,6 +79,23 @@ class PolicyAuditStore:
                 max_iterations INTEGER NOT NULL,
                 mean_iterations DOUBLE NOT NULL,
                 passed_gate BOOLEAN NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS cbom_pqc_audits (
+                ts TIMESTAMP DEFAULT current_timestamp,
+                audit_id VARCHAR NOT NULL,
+                bom_ref VARCHAR NOT NULL,
+                algorithm VARCHAR NOT NULL,
+                family VARCHAR NOT NULL,
+                classification VARCHAR NOT NULL,
+                status VARCHAR NOT NULL,
+                nist_quantum_security_level INTEGER NOT NULL,
+                agile BOOLEAN NOT NULL,
+                evaluation_date VARCHAR NOT NULL,
+                violations_json VARCHAR NOT NULL
             )
             """
         )
@@ -180,6 +198,96 @@ class PolicyAuditStore:
         def _query(conn: duckdb.DuckDBPyConnection) -> int:
             row = conn.execute("SELECT COUNT(*) FROM cegis_benchmarks").fetchone()
             return int(row[0]) if row else 0
+
+        return self._run_with_conn(_query)
+
+    def record_cbom_audit(
+        self,
+        audit_id: str,
+        verdict: PqcAuditVerdict,
+    ) -> None:
+        """Persist per-component CBOM PQC assessments into cbom_pqc_audits."""
+
+        def _insert(conn: duckdb.DuckDBPyConnection) -> None:
+            sql = """
+            INSERT INTO cbom_pqc_audits (
+                audit_id, bom_ref, algorithm, family,
+                classification, status, nist_quantum_security_level,
+                agile, evaluation_date, violations_json
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """
+            for item in verdict.assessments:
+                conn.execute(
+                    sql,
+                    [
+                        audit_id,
+                        item.bom_ref,
+                        item.algorithm,
+                        item.family,
+                        item.classification,
+                        item.status,
+                        item.nist_quantum_security_level,
+                        item.agile,
+                        verdict.evaluation_date,
+                        json.dumps(item.violations, ensure_ascii=False),
+                    ],
+                )
+
+        self._run_with_conn(_insert)
+
+    def count_cbom_audits(self, audit_id: str | None = None) -> int:
+        """Return total CBOM PQC component rows (optionally filtered by audit_id)."""
+
+        def _query(conn: duckdb.DuckDBPyConnection) -> int:
+            if audit_id is None:
+                row = conn.execute("SELECT COUNT(*) FROM cbom_pqc_audits").fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT COUNT(*) FROM cbom_pqc_audits WHERE audit_id = ?",
+                    [audit_id],
+                ).fetchone()
+            return int(row[0]) if row else 0
+
+        return self._run_with_conn(_query)
+
+    def query_migration_readiness_matrix(
+        self,
+        audit_id: str | None = None,
+    ) -> list[MigrationReadinessRow]:
+        """Aggregate deterministic PQC migration readiness by algorithm family."""
+
+        def _query(conn: duckdb.DuckDBPyConnection) -> list[MigrationReadinessRow]:
+            where_clause = "WHERE audit_id = ?" if audit_id is not None else ""
+            params: list[object] = [audit_id] if audit_id is not None else []
+            sql = f"""
+            SELECT
+                family,
+                COUNT(*) AS total_components,
+                SUM(CASE WHEN status = 'SAT' THEN 1 ELSE 0 END) AS compliant_n,
+                SUM(CASE WHEN status = 'UNSAT' THEN 1 ELSE 0 END) AS blocking_n
+            FROM cbom_pqc_audits
+            {where_clause}
+            GROUP BY family
+            ORDER BY family ASC
+            """
+            rows = conn.execute(sql, params).fetchall()
+            out: list[MigrationReadinessRow] = []
+            for fam, total_raw, comp_raw, block_raw in rows:
+                total_n = int(total_raw)
+                comp_n = int(comp_raw)
+                block_n = int(block_raw)
+                pct = round((100.0 * comp_n) / total_n, 2) if total_n else 0.0
+                out.append(
+                    MigrationReadinessRow(
+                        family=str(fam),
+                        total_components=total_n,
+                        compliant_components=comp_n,
+                        blocking_components=block_n,
+                        readiness_pct=pct,
+                    )
+                )
+            return out
 
         return self._run_with_conn(_query)
 

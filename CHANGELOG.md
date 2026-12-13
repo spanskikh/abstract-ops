@@ -2,6 +2,23 @@
 
 All notable changes and formal Change Requests (CRs) for `abstract-ops` are documented in this file.
 
+## [2.0.0] - 2026-12-13 — CR-044: Post-Quantum Cryptography Readiness & Crypto-Agility Verification (`FEAT-018`)
+### Objective & Risk Mitigated
+- **Closed Residual Risk:** Added deterministic CycloneDX `1.6+` Cryptographic Bill of Materials (`CBOM`) validation and formal `Z3` post-quantum crypto-agility verification (`PQC-INV-01..05`) preventing silent cryptographic downgrades (`SHA-1`/`MD5`/`3DES` standalone or hidden in hybrid chains), expired classical `RSA-3072`/`ECDSA P-256` cutovers, `RSA-2048` NIST quantum level spoofing, understrength PQC primitives (`<` NIST Level 3), and duplicate `bom_ref` collisions while preserving 100% backward compatibility with `audit_policy_ruleset` and `synthesize_verified_policy`.
+- **Traceability:** Change Request `CR-044` (`FEAT-018`), `CAPA-002`, `CAPA-008`, `CAPA-011`, `CAPA-019` (`pyproject.toml` and `src/abstract_ops/__init__.py` bumped to `2.0.0`, `uv.lock` synchronized).
+
+### Added & Changed
+- `src/abstract_ops/cbom_contracts.py`: Strict `Pydantic v2` (`extra="forbid"`, `frozen=True`) CycloneDX `1.6+` CBOM contracts (`CryptoAlgorithmProperties`, `CryptoProperties`, `CbomComponent`, `CbomDocument` with unique `bom_ref` validator and strict integer NIST level bounds, plus `PqcAuditVerdict` & `MigrationReadinessRow`).
+- `src/abstract_ops/pqc_verifier.py`: Formal `Z3` SMT verifier enforcing `PQC-INV-01..05` with tracked `assert_and_track()` `unsat_core()` labels, concrete witnesses, authoritative NIST security level anti-spoofing, hybrid classical+PQC agility proofs, and deterministic per-family readiness matrix computation.
+- `src/abstract_ops/store.py`: Extended thread-safe `PolicyAuditStore` with `cbom_pqc_audits` DuckDB table, `record_cbom_audit()`, `count_cbom_audits()`, and SQL `query_migration_readiness_matrix()`.
+- `src/abstract_ops/server.py`: Exposed strictly read-only `abstract_verify_cbom_pqc_readiness(cbom_json)` MCP tool failing closed to deterministic `UNSAT` JSON verdicts on schema or Z3 violations.
+- `tests/test_pqc_cbom_verification.py`, `tests/test_mcp_contracts.py`, `tests/test_sbom_and_contracts.py`: Added 21 offline tests covering CycloneDX CBOM validation, `PQC-INV-01..05`, DuckDB readiness matrix aggregation, `60`-example `Hypothesis` monotonicity/cutover properties, and read-only FastMCP `stdio` tool contracts.
+
+### Verification Evidence
+- `uv run ruff check .`: `All checks passed!` (`EXIT_CODE: 0`).
+- `uv run mypy --strict src tests`: `Success: no issues found in 19 source files` (`EXIT_CODE: 0`).
+- `uv run pytest -v -m "not integration"`: `75 passed, 1 deselected` (`EXIT_CODE: 0`).
+
 ## [1.0.0] - 2026-11-29 — CR-034: Release v1.0.0 Cluster Version Sync & Contract Parity
 ### Objective & Risk Mitigated
 - **Closed Residual Risk:** Synchronized v1.0.0 version freeze and CycloneDX SBOM / MCP contract parity for the spanskikh/sandbox-init Release Evidence Bundle (CR-034).

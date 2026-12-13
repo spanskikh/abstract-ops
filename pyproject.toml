@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "abstract-ops"
-version = "1.0.0"
+version = "2.0.0"
 requires-python = ">=3.12"
 dependencies = [
     "fastmcp>=2.0.0",
@@ -30,6 +30,7 @@ where = ["src"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+extend-exclude = ["docs/dev-log"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]

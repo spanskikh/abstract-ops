@@ -12,10 +12,10 @@
 | Layer | Technology | Version / Spec | Role in `abstract-ops` |
 | :--- | :--- | :--- | :--- |
 | **Formal Solver** | `z3-solver` | `>=4.13.0` | Encodes priority-ordered effective activation, proves rule subsumption/conflict, extracts `unsat_core()` labels and counterexample models. |
-| **Contracts & AST** | `pydantic` | `>=2.9.0` (v2) | Typed 4-field policy AST nodes, unique `rule_id` validation (`BUG-013`), and structured `PolicyAuditVerdict` payloads. |
-| **Agent Protocol** | `fastmcp` | `>=2.0.0` | Exposes `audit_policy_ruleset` and `synthesize_verified_policy` tools over `stdio` JSON-RPC (`python -m abstract_ops.server`). |
-| **Telemetry Store** | `duckdb` | `>=1.1.0` | Thread-safe, `asyncio.to_thread`-offloaded audit log for `Z3` verdicts and `CEGIS` benchmark records. |
-| **Fuzzing & QA** | `hypothesis`, `pytest`, `mypy`, `ruff` | Python `>=3.12` | Property-based adversarial policy generation (`180` specs), `--strict` typing across `16` source files (`src/` + `tests/`). |
+| **Contracts & AST** | `pydantic` | `>=2.9.0` (v2) | Typed 4-field policy AST nodes, unique `rule_id` (`BUG-013`), strict CycloneDX `1.6+` CBOM models (`extra="forbid"`, unique `bom_ref`), and structured verdict payloads. |
+| **Agent Protocol** | `fastmcp` | `>=2.0.0` | Exposes `audit_policy_ruleset`, `synthesize_verified_policy`, and read-only `abstract_verify_cbom_pqc_readiness` over `stdio` JSON-RPC (`python -m abstract_ops.server`). |
+| **Telemetry Store** | `duckdb` | `>=1.1.0` | Thread-safe, `asyncio.to_thread`-offloaded audit log for `Z3` verdicts, `CEGIS` benchmarks, and `cbom_pqc_audits` migration readiness matrices. |
+| **Fuzzing & QA** | `hypothesis`, `pytest`, `mypy`, `ruff` | Python `>=3.12` | Property-based adversarial policy (`180` specs) and PQC CBOM (`60` specs) generation, `--strict` typing across `19` source files (`src/` + `tests/`). |
 
 ## 3. Dev Tools and Environment
 - **Workstation & Cluster Runtime:** Calculate Linux Desktop (KDE, Kernel `6.18+`) on Intel Core i5-9500 (6C/6T, AVX2, `24 GiB` / `16 GiB` RAM), executing deterministic offline verification loops; standalone `python:3.12-slim` non-root Docker Compose packaging with named volume `audit_data:/app/data`.
@@ -34,7 +34,7 @@
   1. *Adversarial & Property Fuzzing:* `60` deterministic adversarial specs (`src/abstract_ops/adversarial.py`) + `120` `Hypothesis` property fuzzing cases (`tests/test_adversarial_cegis.py`) + `80` threshold-disjointness property cases (`tests/test_policy_auditor.py`).
   2. *Priority Semantics, Input Guards & Concurrency:* Regression suites (`test_bug008_priority_semantics.py`, `test_bug009_duckdb_concurrency.py`) verifying effective activation, `unsat_core()` labels, duplicate `rule_id` rejection, `max_iters` bounds, `asyncio.to_thread` offloading, and multi-threaded `DuckDB` writes.
   3. *MCP `stdio`, SBOM & Doc Quality Gates:* End-to-end `FastMCP` `stdio` JSON-RPC contracts, two-run `CycloneDX` SBOM reproducibility, full-tree `*.md`/`*.py` Cyrillic/hygiene checks, and generic path-leak scanning.
-- **Empirical Baseline Metrics (`v1.0.0`):**
-  - **Deterministic `Z3` False `SAT` Rate:** `0` false `SAT` verdicts across `180` adversarial and `Hypothesis` policy specifications (`0.0%` escape rate against the real `Z3` SMT verifier).
+- **Empirical Baseline Metrics (`v2.0.0`):**
+  - **Deterministic `Z3` False `SAT` Rate:** `0` false `SAT` verdicts across `180` adversarial/Hypothesis policy specs and `60` Hypothesis CBOM PQC monotonicity/cutover specs (`PQC-INV-01..05`, `0.0%` escape rate against the real `Z3` SMT verifier).
   - **Mock-Transport CI vs. Live `Ollama` Disclaimer:** The `2`-iteration `CEGIS` repair metric in `test_adversarial_cegis.py` and `--offline-demo` executes against deterministic `httpx.MockTransport` fixtures to verify verifier soundness, counterexample feedback injection, and `DuckDB` persistence in CI — it does **not** measure live LLM synthesis accuracy. Live local `Ollama` (`qwen2.5-coder:7b`, `temperature=0.0`, `DEFAULT_MAX_ITERS = 5`) runs are stochastic (`1..5` iterations or fail-closed `converged=False`).
-  - **Offline Fast Suite:** `54 passed, 1 deselected`, `0` `ruff` errors, `0` `mypy --strict` errors across `16` source files (`src/` + `tests/`).
+  - **Offline Fast Suite:** `75 passed, 1 deselected`, `0` `ruff` errors, `0` `mypy --strict` errors across `19` source files (`src/` + `tests/`).

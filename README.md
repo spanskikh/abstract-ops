@@ -1,4 +1,4 @@
-# abstract-ops — Formal Access & Underwriting Policy Auditor (CEGIS)
+# abstract-ops — Formal Policy & Post-Quantum Crypto-Agility Verifier (`v2.0.0`)
 
 > **Change Management:** See [`CHANGELOG.md`](CHANGELOG.md) for formal Change Requests (`CR`), mitigated risks, and QA verification evidence.
 
@@ -9,8 +9,8 @@ Access-control (RBAC) and financial underwriting policies routinely accumulate s
 `abstract-ops` acts as a deterministic formal verification gate before any policy rule set reaches production:
 
 1. **Mathematical Policy Verification (`Z3` SMT):** Compiles `Pydantic v2` declarative rule sets into `Z3` formulas using **priority-ordered effective activation** (`eff_i = cond_i AND NOT OR_{p_k > p_i} cond_k`), detecting dead rules, cross-effect and multi-rule shadowing, equal-priority `ALLOW`/`DENY` collisions, and external-without-MFA privilege escalations.
-2. **Actionable Solver Diagnostics:** Extracts concrete `Z3` counterexample vectors and minimal `unsat_core()` labels pinpointing the exact conflicting predicates or blocking higher-priority rules.
-3. **Bounded CEGIS Repair Loop:** Feeds solver counterexamples back to a local `Ollama` synthesizer (or deterministic offline mock transport for CI/demos) within a consistent `DEFAULT_MAX_ITERS = 5` budget, logging every verdict to a thread-safe `DuckDB` audit trail.
+2. **Post-Quantum Cryptography Readiness & CBOM Verification (`v2.0.0`, `PQC-INV-01..05`):** Validates CycloneDX `1.6+` Cryptographic Bills of Materials (`CBOM`) with strict `Pydantic v2` contracts (`extra="forbid"`, unique `bom_ref`, NIST quantum level bounds) and proves `PQC-INV-01..05` in `Z3` (blocking `SHA-1`/`MD5`/`3DES` even inside hybrid chains, enforcing `RSA >= 3072` & `ECDSA` cutover dates with anti-spoofing NIST truth tables, requiring NIST Level `>= 3` on PQC KEM/Signatures, and proving hybrid `X25519MLKEM768` + `ML-DSA-65` crypto-agility), with `DuckDB` `cbom_pqc_audits` migration readiness matrices.
+3. **Actionable Solver Diagnostics & Bounded CEGIS Repair:** Extracts concrete `Z3` counterexample vectors and minimal `unsat_core()` labels, feeding them to a local `Ollama` synthesizer (or deterministic offline mock transport) within `DEFAULT_MAX_ITERS = 5` and logging verdicts to thread-safe `DuckDB`.
 
 - **Local Architecture & ADRs:** [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 - **Engineering Profile Dossier:** [`docs/ENGINEERING_PROFILE.md`](docs/ENGINEERING_PROFILE.md)
@@ -20,7 +20,7 @@ Access-control (RBAC) and financial underwriting policies routinely accumulate s
 
 | Explicit Business & Technical Goals | Implicit Constraints & Non-Claims | Success Criteria (Exit Gates) | Risks & Mitigations | Tests & Metrics |
 | :--- | :--- | :--- | :--- | :--- |
-| **Eliminate silent RBAC & underwriting policy backdoors** for security/CISO and risk-engineering teams by proving priority-ordered effective activation (`Z3`) and MFA enforcement before deployment. | **Local-first, zero paid cloud APIs;** fixed 4-field schema (`1..32` rules, `1 <= max_iters <= 20`), `O(N^2)` bound `< 50 ms`, non-root container (`audit_data` volume). **Non-Claims:** offline `MockTransport` verifies solver/loop plumbing (not live LLM accuracy); custom attribute schemas are out of scope for `v1.0.0`; provides engineering controls, not legal certification. | `0` false `SAT` verdicts across `180` adversarial + `Hypothesis` specs; `0` `ruff`/`mypy --strict` issues across `16` files; deterministic `unsat_core()` + counterexample witness on every `UNSAT` rule set; `100%` offline CI pass rate. | **Priority shadowing / `ALLOW`-`DENY` collision** -> Z3 effective activation `cond_i AND NOT OR_{p_k > p_i} cond_k`; **Duplicate `rule_id` crash** -> Pydantic uniqueness validator; **Concurrent `DuckDB` locks** -> per-path `threading.Lock` + `asyncio.to_thread`; **External MFA bypass** -> formal Z3 guardrail. | `54` offline + `1/1` live tests (`tests/test_policy_auditor.py`, `test_adversarial_cegis.py`, `test_bug008_priority_semantics.py`, `test_bug009_duckdb_concurrency.py`, `test_mcp_contracts.py`), `60` adversarial + `120` `Hypothesis` + `80` disjointness specs. |
+| **Eliminate silent RBAC, underwriting & post-quantum crypto policy defects** for security/CISO and risk-engineering teams by proving priority-ordered effective activation (`Z3`), MFA enforcement, and CycloneDX `1.6+` CBOM crypto-agility (`PQC-INV-01..05`) before deployment. | **Local-first, zero paid cloud APIs;** fixed 4-field RBAC schema (`1..32` rules, `1 <= max_iters <= 20`) + strict CycloneDX `1.6+` CBOM schema (`1..128` components, `extra="forbid"`), `O(N^2)` bound `< 50 ms`, non-root container (`audit_data` volume). **Non-Claims:** offline `MockTransport` verifies solver/loop plumbing (not live LLM accuracy); provides engineering controls, not legal certification. | `0` false `SAT` verdicts across `180` policy + `60` Hypothesis CBOM specs; `0` `ruff`/`mypy --strict` issues across `19` files; deterministic `unsat_core()` + counterexample witness on every `UNSAT` rule set or CBOM; `100%` offline CI pass rate. | **Priority shadowing / `ALLOW`-`DENY` collision** -> Z3 effective activation; **PQC downgrade / NIST level spoofing / hidden SHA-1** -> Z3 `PQC-INV-01..05` authoritative truth tables + strict `Pydantic v2` unique `bom_ref`; **Concurrent `DuckDB` locks** -> per-path `threading.Lock` + `asyncio.to_thread`; **External MFA bypass** -> formal Z3 guardrail. | `75` offline + `1/1` live tests (`tests/test_policy_auditor.py`, `test_adversarial_cegis.py`, `test_pqc_cbom_verification.py`, `test_bug008_priority_semantics.py`, `test_bug009_duckdb_concurrency.py`, `test_mcp_contracts.py`), `60` adversarial + `180` `Hypothesis` + `80` disjointness specs. |
 
 ## External Demo Scenarios
 
@@ -182,6 +182,7 @@ Exposed tools:
 
 - `audit_policy_ruleset(ruleset_json)` — Deterministic `Z3` verification of a `RuleSetProposal` payload (validating unique `rule_id`s across the fixed 4-field schema) with `DuckDB` audit persistence.
 - `synthesize_verified_policy(specification, max_iters=5)` — Bounded CEGIS policy synthesis (`DEFAULT_MAX_ITERS = 5`, enforcing `1 <= max_iters <= 20` and offloading `DuckDB` writes via `asyncio.to_thread`) returning convergence status, final `Z3` verdict, and verified rule set.
+- `abstract_verify_cbom_pqc_readiness(cbom_json)` — Strictly read-only `Z3` verification of CycloneDX `1.6+` CBOM cryptographic assets against `PQC-INV-01..05` (broken primitive ban, RSA `>= 3072` & ECC cutover dates, NIST quantum level `>= 3` anti-spoofing, and hybrid `X25519MLKEM768` / `ML-DSA-65` crypto-agility), returning deterministic JSON readiness matrices and `unsat_core()` diagnostics.
 
 ## Cluster Governance & Release Process (Single Source of Truth)
 

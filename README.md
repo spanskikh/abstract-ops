@@ -190,5 +190,5 @@ Cluster-wide engineering standards, release roadmaps, and CAPA records are maint
 
 - [Engineering & AI-Assisted Development Process (`DEVPROCESS.md`)](https://github.com/spanskikh/spanskikh/blob/main/DEVPROCESS.md)
 - [Cluster Release Roadmap (`RELEASES.md`)](https://github.com/spanskikh/spanskikh/blob/main/RELEASES.md)
-- [Defects & CAPA Registry (`docs/DEFECTS_AND_CAPA.md`)](https://github.com/spanskikh/spanskikh/blob/main/docs/DEFECTS_AND_CAPA.md)
+- [Cluster Backlog & CAPA Registry (`docs/BACKLOG.md`)](https://github.com/spanskikh/spanskikh/blob/main/docs/BACKLOG.md)
 - [Release Retrospectives & Refinements (`docs/releases/`)](https://github.com/spanskikh/spanskikh/tree/main/docs/releases)

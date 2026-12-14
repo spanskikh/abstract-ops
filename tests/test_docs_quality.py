@@ -101,7 +101,7 @@ def audit_documentation(
     for dup in (
         "DEVPROCESS.md",
         "RELEASES.md",
-        "docs/DEFECTS_AND_CAPA.md",
+        "docs/BACKLOG.md",
         "docs/releases",
     ):
         if (root / dup).exists():

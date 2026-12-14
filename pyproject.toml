@@ -48,4 +48,5 @@ asyncio_default_fixture_loop_scope = "function"
 
 markers = [
     "integration: live cluster tests requiring Ollama and/or PostgreSQL",
+    "ac: acceptance criteria traceability marker",
 ]

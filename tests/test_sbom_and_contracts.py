@@ -8,17 +8,114 @@ import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
 import z3
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+_DEFAULT_MANIFEST_PATH = (
+    Path(__file__).resolve().parents[2] / "spanskikh" / "cluster_manifest.json"
+)
 HIPPO_BUDGET_GB = 24
 RHINO_BUDGET_GB = 16
+
+# NOTE: Standalone CI/Docker fallback snapshot matching spanskikh/cluster_manifest.json
+# so single-repo runs stay self-contained without depending on sandbox-init.
+_FALLBACK_MANIFEST: dict[str, Any] = {
+    "schema_version": "1.0.0",
+    "total_disjoint_tools": 28,
+    "repos": {
+        "sandbox-init": {
+            "role": "orchestrator_mcp",
+            "version": "1.0.0",
+            "mcp_tools": (
+                "check_cluster_allocation",
+                "check_cluster_plan",
+                "record_node_memory_telemetry",
+                "synthesize_valid_allocation",
+            ),
+        },
+        "abstract-ops": {
+            "role": "product_mcp",
+            "version": "2.0.0",
+            "mcp_tools": (
+                "abstract_verify_cbom_pqc_readiness",
+                "audit_policy_ruleset",
+                "synthesize_verified_policy",
+            ),
+        },
+        "interview-ops": {
+            "role": "product_mcp",
+            "version": "1.0.0",
+            "mcp_tools": (
+                "audit_cv_proposal",
+                "generate_verified_cv_claims",
+                "hybrid_search_ssot",
+            ),
+        },
+        "hostel-ops": {
+            "role": "product_mcp",
+            "version": "1.0.0",
+            "mcp_tools": (
+                "audit_hostel_checkin",
+                "ingest_operator_checkin_note",
+                "mark_bed_cleaned",
+            ),
+        },
+        "logistics-ops": {
+            "role": "product_mcp",
+            "version": "2.0.0",
+            "mcp_tools": (
+                "apply_order_webhook",
+                "classify_customs",
+                "logistics_verify_expedition_manifest",
+                "logistics_verify_scm_plan",
+                "logistics_verify_warehouse_flow",
+                "plan_delivery_route",
+                "query_audit_trail",
+                "reconcile_inbound",
+                "run_order_pipeline",
+                "verify_slotting",
+            ),
+        },
+        "telemetry-ops": {
+            "role": "product_mcp",
+            "version": "0.2.0",
+            "mcp_tools": (
+                "telemetry_get_cell_topology",
+                "telemetry_query_bitemporal_state",
+                "telemetry_run_chaos_simulation",
+                "telemetry_verify_cell_state",
+                "telemetry_verify_gate_occupancy",
+            ),
+        },
+    },
+}
+
+_CLUSTER_NODE_BUDGETS: dict[str, tuple[str, int, int, int]] = {
+    "sandbox-init": ("hippo", 8, 2, 4),
+    "abstract-ops": ("hippo", 4, 1, 4),
+    "interview-ops": ("hippo", 3, 1, 4),
+    "hostel-ops": ("rhino", 0, 4, 3),
+    "logistics-ops": ("rhino", 0, 1, 3),
+    "telemetry-ops": ("rhino", 0, 1, 3),
+}
 
 
 @dataclass(frozen=True)
 class ServiceContract:
+    """Immutable node RAM allocation and MCP tool registry for one cluster repo.
+
+    Attributes:
+        name: Canonical cluster repository name.
+        node: Target host node (hippo or rhino).
+        llm_ram_gb: LLM RAM allocation in GiB.
+        db_ram_gb: Database RAM allocation in GiB.
+        reserve_gb: Host OS memory reserve in GiB.
+        tools: Disjoint FastMCP tool names exposed by the service.
+    """
+
     name: str
     node: str
     llm_ram_gb: int
@@ -27,76 +124,94 @@ class ServiceContract:
     tools: tuple[str, ...]
 
 
-CLUSTER_CONTRACTS: tuple[ServiceContract, ...] = (
-    ServiceContract(
-        name="sandbox-init",
-        node="hippo",
-        llm_ram_gb=8,
-        db_ram_gb=2,
-        reserve_gb=4,
-        tools=(
-            "check_cluster_allocation",
-            "check_cluster_plan",
-            "synthesize_valid_allocation",
-            "record_node_memory_telemetry",
-        ),
-    ),
-    ServiceContract(
-        name="abstract-ops",
-        node="hippo",
-        llm_ram_gb=4,
-        db_ram_gb=1,
-        reserve_gb=4,
-        tools=(
-            "audit_policy_ruleset",
-            "synthesize_verified_policy",
-            "abstract_verify_cbom_pqc_readiness",
-        ),
-    ),
-    ServiceContract(
-        name="interview-ops",
-        node="hippo",
-        llm_ram_gb=3,
-        db_ram_gb=1,
-        reserve_gb=4,
-        tools=(
-            "hybrid_search_ssot",
-            "generate_verified_cv_claims",
-            "audit_cv_proposal",
-        ),
-    ),
-    ServiceContract(
-        name="hostel-ops",
-        node="rhino",
-        llm_ram_gb=0,
-        db_ram_gb=4,
-        reserve_gb=3,
-        tools=(
-            "audit_hostel_checkin",
-            "ingest_operator_checkin_note",
-            "mark_bed_cleaned",
-        ),
-    ),
-    ServiceContract(
-        name="logistics-ops",
-        node="rhino",
-        llm_ram_gb=0,
-        db_ram_gb=1,
-        reserve_gb=3,
-        tools=(
-            "reconcile_inbound",
-            "verify_slotting",
-            "classify_customs",
-            "plan_delivery_route",
-            "apply_order_webhook",
-            "query_audit_trail",
-            "run_order_pipeline",
-        ),
-    ),
-)
+def _load_cluster_manifest(manifest_path: Path | None = None) -> dict[str, Any]:
+    """Load cluster_manifest.json via stdlib json, falling back when absent.
+
+    Args:
+        manifest_path: Optional override path to cluster_manifest.json.
+
+    Returns:
+        Validated manifest dictionary with schema_version, total_disjoint_tools,
+        and repos entries.
+
+    Raises:
+        AssertionError: If an existing manifest file fails fail-closed validation.
+    """
+    target = _DEFAULT_MANIFEST_PATH if manifest_path is None else manifest_path
+    if not target.is_file():
+        return _FALLBACK_MANIFEST
+
+    raw: object = json.loads(target.read_text(encoding="utf-8"))
+    assert isinstance(raw, dict), f"Manifest root must be a JSON object: {target}"
+    assert all(isinstance(k, str) for k in raw), "Manifest keys must be strings"
+    # INVARIANT: Narrow keys and required fields explicitly for mypy --strict.
+    manifest: dict[str, Any] = {str(k): v for k, v in raw.items()}
+    assert isinstance(manifest.get("schema_version"), str)
+    total_tools = manifest.get("total_disjoint_tools")
+    assert isinstance(total_tools, int) and not isinstance(total_tools, bool)
+    repos = manifest.get("repos")
+    assert isinstance(repos, dict)
+    return manifest
 
 
-def _verify_cluster_budget_z3(contracts: tuple[ServiceContract, ...]) -> z3.CheckSatResult:
+def _build_cluster_contracts(
+    manifest: dict[str, Any],
+) -> tuple[ServiceContract, ...]:
+    """Build deterministic ServiceContract entries from a cluster manifest.
+
+    Args:
+        manifest: Validated cluster manifest dictionary.
+
+    Returns:
+        Ordered tuple of ServiceContract objects for all non-governance repos.
+
+    Raises:
+        AssertionError: If a non-governance repo lacks a RAM budget mapping or
+            malformed tool entries.
+    """
+    repos = manifest.get("repos")
+    assert isinstance(repos, dict)
+    non_gov_repos: set[str] = set()
+    for repo_name, entry in repos.items():
+        assert isinstance(repo_name, str) and isinstance(entry, dict)
+        if entry.get("role") != "governance_hub":
+            non_gov_repos.add(repo_name)
+
+    missing_budgets = non_gov_repos - set(_CLUSTER_NODE_BUDGETS)
+    assert not missing_budgets, f"Unmapped cluster RAM budgets: {missing_budgets}"
+
+    contracts: list[ServiceContract] = []
+    for svc_name, (node, llm_gb, db_gb, res_gb) in _CLUSTER_NODE_BUDGETS.items():
+        assert svc_name in repos, f"Manifest missing service: {svc_name}"
+        entry = repos[svc_name]
+        assert isinstance(entry, dict)
+        raw_tools = entry.get("mcp_tools")
+        assert isinstance(raw_tools, (list, tuple))
+        assert all(isinstance(t, str) for t in raw_tools)
+        contracts.append(
+            ServiceContract(
+                name=svc_name,
+                node=node,
+                llm_ram_gb=llm_gb,
+                db_ram_gb=db_gb,
+                reserve_gb=res_gb,
+                tools=tuple(raw_tools),
+            )
+        )
+    return tuple(contracts)
+
+
+def _verify_cluster_budget_z3(
+    contracts: tuple[ServiceContract, ...],
+) -> z3.CheckSatResult:
+    """Verify hippo (24 GiB) and rhino (16 GiB) RAM budgets with Z3 SMT.
+
+    Args:
+        contracts: Cluster service contracts to check jointly.
+
+    Returns:
+        Z3 satisfiability result (z3.sat when within hardware budgets).
+    """
     solver = z3.Solver()
     hippo_svcs = [c for c in contracts if c.node == "hippo"]
     rhino_svcs = [c for c in contracts if c.node == "rhino"]
@@ -110,6 +225,17 @@ def _verify_cluster_budget_z3(contracts: tuple[ServiceContract, ...]) -> z3.Chec
 
 
 def _extract_expected_tools_from_test(test_file: Path) -> set[str]:
+    """Extract EXPECTED_TOOLS dict keys via AST from a sibling contract test.
+
+    Args:
+        test_file: Path to a sibling tests/test_mcp_contracts.py module.
+
+    Returns:
+        Set of tool names declared in EXPECTED_TOOLS.
+
+    Raises:
+        AssertionError: If EXPECTED_TOOLS is absent from test_file.
+    """
     tree = ast.parse(test_file.read_text(encoding="utf-8"))
     for node in tree.body:
         targets: list[ast.expr] = []
@@ -129,6 +255,17 @@ def _extract_expected_tools_from_test(test_file: Path) -> set[str]:
 
 
 def _extract_mcp_tool_names(mod_file: Path) -> set[str]:
+    """Extract MCP tool names via AST from MCP_TOOL_NAMES or @*.tool decorators.
+
+    Args:
+        mod_file: Path to a sibling mcp_server.py module.
+
+    Returns:
+        Set of declared MCP tool names without executing sibling code.
+
+    Raises:
+        AssertionError: If neither MCP_TOOL_NAMES nor @*.tool functions exist.
+    """
     tree = ast.parse(mod_file.read_text(encoding="utf-8"))
     for node in tree.body:
         targets: list[ast.expr] = []
@@ -144,36 +281,51 @@ def _extract_mcp_tool_names(mod_file: Path) -> set[str]:
                     for el in val.elts
                     if isinstance(el, ast.Constant) and isinstance(el.value, str)
                 }
+    # NOTE: Fallback for decorator-only FastMCP servers (e.g., telemetry-ops).
+    decorated: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for dec in node.decorator_list:
+                func_node = dec.func if isinstance(dec, ast.Call) else dec
+                if isinstance(func_node, ast.Attribute) and func_node.attr == "tool":
+                    decorated.add(node.name)
+    if decorated:
+        return decorated
     raise AssertionError(f"MCP_TOOL_NAMES not found in {mod_file}")
 
 
+@pytest.mark.ac("AC-01")
 def test_cross_cluster_z3_budget_and_namespace_disjointness() -> None:
-    assert _verify_cluster_budget_z3(CLUSTER_CONTRACTS) == z3.sat
+    """Verify cluster Z3 RAM budgets, 28-tool disjointness, and sibling parity."""
+    manifest = _load_cluster_manifest()
+    contracts = _build_cluster_contracts(manifest)
+    assert len(contracts) == 6
+    assert _verify_cluster_budget_z3(contracts) == z3.sat
 
     overloaded = (
-        *CLUSTER_CONTRACTS,
+        *contracts,
         ServiceContract("overflow-worker", "hippo", 6, 2, 4, ("extra_tool",)),
     )
     assert _verify_cluster_budget_z3(overloaded) == z3.unsat
 
     overloaded_rhino = (
-        *CLUSTER_CONTRACTS,
+        *contracts,
         ServiceContract("overflow-rhino", "rhino", 0, 10, 3, ("rhino_extra",)),
     )
     assert _verify_cluster_budget_z3(overloaded_rhino) == z3.unsat
 
-    all_tools = [tool for svc in CLUSTER_CONTRACTS for tool in svc.tools]
-    assert len(all_tools) == len(set(all_tools)) == 20
+    expected_total = manifest["total_disjoint_tools"]
+    assert isinstance(expected_total, int)
+    all_tools = [tool for svc in contracts for tool in svc.tools]
+    assert len(all_tools) == len(set(all_tools)) == expected_total == 28
 
-    for svc in CLUSTER_CONTRACTS:
+    for svc in contracts:
         candidate = REPO_ROOT.parent / svc.name
         if not candidate.is_dir():
             continue
         meta = tomllib.loads((candidate / "pyproject.toml").read_text(encoding="utf-8"))
-        allowed_versions = {"0.10.0", "0.10.1", "0.10.2", "1.0.0", "2.0.0"}
-        assert meta["project"]["version"] in allowed_versions
-        if svc.name == "abstract-ops":
-            assert meta["project"]["version"] == "2.0.0"
+        expected_version = manifest["repos"][svc.name]["version"]
+        assert meta["project"]["version"] == expected_version
         assert meta["project"]["requires-python"] == ">=3.12"
         mcp_test = candidate / "tests/test_mcp_contracts.py"
         if mcp_test.is_file():
@@ -186,7 +338,70 @@ def test_cross_cluster_z3_budget_and_namespace_disjointness() -> None:
         assert actual_tools == set(svc.tools)
 
 
+@pytest.mark.ac("AC-02")
+def test_cluster_manifest_standalone_fallback_parity(tmp_path: Path) -> None:
+    """Verify standalone missing-manifest fallback and live hub parity."""
+    fallback = _load_cluster_manifest(tmp_path / "missing_manifest.json")
+    assert fallback["schema_version"] == "1.0.0"
+    assert fallback["total_disjoint_tools"] == 28
+    contracts = _build_cluster_contracts(fallback)
+    assert len(contracts) == 6
+    assert _verify_cluster_budget_z3(contracts) == z3.sat
+
+    all_tools = [tool for svc in contracts for tool in svc.tools]
+    assert len(all_tools) == len(set(all_tools)) == 28
+
+    if _DEFAULT_MANIFEST_PATH.is_file():
+        live = _load_cluster_manifest(_DEFAULT_MANIFEST_PATH)
+        assert fallback["total_disjoint_tools"] == live["total_disjoint_tools"]
+        for svc_name in _CLUSTER_NODE_BUDGETS:
+            fb_repo = fallback["repos"][svc_name]
+            live_repo = live["repos"][svc_name]
+            assert fb_repo["version"] == live_repo["version"]
+            assert set(fb_repo["mcp_tools"]) == set(live_repo["mcp_tools"])
+
+
+@pytest.mark.ac("AC-03")
+def test_extract_mcp_tool_names_supports_decorators(tmp_path: Path) -> None:
+    """Verify AST tool extraction for MCP_TOOL_NAMES and @*.tool decorators."""
+    const_mod = tmp_path / "const_mod.py"
+    const_mod.write_text(
+        'MCP_TOOL_NAMES = ("tool_alpha", "tool_beta")\n',
+        encoding="utf-8",
+    )
+    assert _extract_mcp_tool_names(const_mod) == {"tool_alpha", "tool_beta"}
+
+    dec_mod = tmp_path / "dec_mod.py"
+    dec_mod.write_text(
+        "@mcp.tool()\n"
+        "def sync_tool() -> None:\n"
+        "    pass\n\n"
+        "@server.tool\n"
+        "async def async_tool() -> None:\n"
+        "    pass\n\n"
+        "def undecorated_helper() -> int:\n"
+        "    return 1\n",
+        encoding="utf-8",
+    )
+    assert _extract_mcp_tool_names(dec_mod) == {"sync_tool", "async_tool"}
+
+    empty_mod = tmp_path / "empty_mod.py"
+    empty_mod.write_text("def helper() -> int:\n    return 1\n", encoding="utf-8")
+    with pytest.raises(AssertionError, match="MCP_TOOL_NAMES not found"):
+        _extract_mcp_tool_names(empty_mod)
+
+    telemetry_mod = (
+        REPO_ROOT.parent / "telemetry-ops" / "src" / "telemetry_ops" / "mcp_server.py"
+    )
+    if telemetry_mod.is_file():
+        expected_telemetry = set(
+            _FALLBACK_MANIFEST["repos"]["telemetry-ops"]["mcp_tools"]
+        )
+        assert _extract_mcp_tool_names(telemetry_mod) == expected_telemetry
+
+
 def test_cyclonedx_sbom_reproducibility_and_hygiene(tmp_path: Path) -> None:
+    """Verify two-run CycloneDX SBOM determinism and host-path sanitization."""
     cdx_bin = Path(sys.executable).parent / "cyclonedx-py"
     if not cdx_bin.is_file():
         pytest.skip("cyclonedx-py not installed in active interpreter")
@@ -195,7 +410,11 @@ def test_cyclonedx_sbom_reproducibility_and_hygiene(tmp_path: Path) -> None:
     normalized: list[list[tuple[str, str, str]]] = []
     for idx in (1, 2):
         out = tmp_path / f"sbom_{idx}.cdx.json"
-        subprocess.run([str(cdx_bin), "environment", "-o", str(out)], cwd=REPO_ROOT, check=True)
+        subprocess.run(
+            [str(cdx_bin), "environment", "-o", str(out)],
+            cwd=REPO_ROOT,
+            check=True,
+        )
         if (shared_src / "sandbox_init" / "sbom.py").is_file():
             env = dict(os.environ, PYTHONPATH=str(shared_src))
             subprocess.run(
@@ -228,7 +447,8 @@ def test_cyclonedx_sbom_reproducibility_and_hygiene(tmp_path: Path) -> None:
         assert "file://" not in sanitized
         assert bom["bomFormat"] == "CycloneDX"
         comps = sorted(
-            (c["name"], c.get("version", ""), c.get("purl", "")) for c in bom["components"]
+            (c["name"], c.get("version", ""), c.get("purl", ""))
+            for c in bom["components"]
         )
         names = {c[0] for c in comps}
         assert {"pydantic", "z3-solver", "duckdb", "mcp", "httpx"}.issubset(names)

@@ -2,6 +2,21 @@
 
 All notable changes and formal Change Requests (CRs) for `abstract-ops` are documented in this file.
 
+## [Unreleased] - 2026-12-14 — CR-048: Cross-Cluster MCP Tool Baseline Sync (`FEAT-031`)
+### Objective & Risk Mitigated
+- **Closed Residual Risk:** Replaced stale hardcoded 5-repo / `20`-tool `CLUSTER_CONTRACTS` assertions in `tests/test_sbom_and_contracts.py` with a stdlib-only `spanskikh/cluster_manifest.json` loader and an embedded `28`-tool / `6`-service standalone CI fallback (including `telemetry-ops` `0.2.0` on `rhino` and `logistics-ops` `2.0.0`), eliminating cross-cluster contract drift without adding external dependencies or bumping `[project].version` (`2.0.0`).
+- **Traceability:** Change Request `CR-048` (`FEAT-031`, `CAPA-020`, `CAPA-021`, `CAPA-022`), `ADR-ABS-006`.
+
+### Added & Changed
+- `tests/test_sbom_and_contracts.py`: Added `_FALLBACK_MANIFEST`, `_CLUSTER_NODE_BUDGETS`, `_load_cluster_manifest()`, `_build_cluster_contracts()`, `@*.tool` AST decorator fallback in `_extract_mcp_tool_names()`, exact sibling `pyproject.toml` version parity assertions, and `@pytest.mark.ac("AC-01".."AC-03")` contract/fallback/AST tests.
+- `pyproject.toml`: Registered `"ac: acceptance criteria traceability marker"` under `[tool.pytest.ini_options] markers` (keeping `[project].version = "2.0.0"` unchanged).
+- `docs/ARCHITECTURE.md`: Recorded `ADR-ABS-006` for manifest-driven cross-cluster contract parity.
+
+### Verification Evidence
+- `./scripts/run_logged.sh cr048_ruff -- .venv/bin/ruff check src tests`: `All checks passed!` (`EXIT_CODE: 0`).
+- `./scripts/run_logged.sh cr048_mypy -- .venv/bin/mypy src tests --strict`: `Success: no issues found in 19 source files` (`EXIT_CODE: 0`).
+- `.venv/bin/pytest -v -m "not integration"`: `77 passed, 1 deselected` (`EXIT_CODE: 0`).
+
 ## [2.0.0] - 2026-12-13 — CR-044: Post-Quantum Cryptography Readiness & Crypto-Agility Verification (`FEAT-018`)
 ### Objective & Risk Mitigated
 - **Closed Residual Risk:** Added deterministic CycloneDX `1.6+` Cryptographic Bill of Materials (`CBOM`) validation and formal `Z3` post-quantum crypto-agility verification (`PQC-INV-01..05`) preventing silent cryptographic downgrades (`SHA-1`/`MD5`/`3DES` standalone or hidden in hybrid chains), expired classical `RSA-3072`/`ECDSA P-256` cutovers, `RSA-2048` NIST quantum level spoofing, understrength PQC primitives (`<` NIST Level 3), and duplicate `bom_ref` collisions while preserving 100% backward compatibility with `audit_policy_ruleset` and `synthesize_verified_policy`.

@@ -2,6 +2,20 @@
 
 All notable changes and formal Change Requests (CRs) for `abstract-ops` are documented in this file.
 
+## [2.1.0] - 2026-12-14 — CR-050: Manifest-Driven Cluster Version & Contract Sync (`CAPA-026`, `CAPA-025`)
+### Objective & Risk Mitigated
+- **Closed Residual Risk:** Replaced brittle fallback-vs-live version equality checks and stale `sandbox-init` version assumptions in `tests/test_sbom_and_contracts.py` with stdlib-only dynamic `spanskikh/cluster_manifest.json` resolution paired with a forward-compatible SemVer-floor standalone CI fallback (`>=` on fallback, exact `==` on live manifest), preventing recurring `CAPA-025` minor-bump cascades across sibling repositories.
+- **Traceability:** Change Request `CR-050` (`CAPA-026`, `CAPA-025`, `CAPA-020`, `CAPA-022`).
+
+### Added & Changed
+- `tests/test_sbom_and_contracts.py`: Added strict SemVer parser `_parse_semver()`, provenance-aware `_load_cluster_manifest_with_source()`, `_assert_version_compatible()`, fail-closed malformed manifest rejection (`AC-03`), forward-compatible fallback floor parity (`AC-02`), and synchronized `_FALLBACK_MANIFEST` floors to `CR-050` (`abstract-ops` `2.1.0`, `sandbox-init` `1.4.0`, `interview-ops` `1.1.0`, `hostel-ops` `1.1.0`, `logistics-ops` `2.1.0`, `telemetry-ops` `0.2.0`).
+- `pyproject.toml`, `src/abstract_ops/__init__.py`, & `CHANGELOG.md`: Synchronized `CAPA-025` minor bump `2.0.0 -> 2.1.0`.
+
+### Verification Evidence
+- `./scripts/run_logged.sh cr050_ruff -- .venv/bin/ruff check src tests`: `All checks passed!` (`EXIT_CODE: 0`).
+- `./scripts/run_logged.sh cr050_mypy -- .venv/bin/mypy src tests --strict`: `Success: no issues found in 19 source files` (`EXIT_CODE: 0`).
+- `.venv/bin/pytest -v -m "not integration"`: `78 passed, 1 deselected` (`EXIT_CODE: 0`).
+
 ## [Unreleased] - 2026-12-14 — CR-048: Cross-Cluster MCP Tool Baseline Sync (`FEAT-031`)
 ### Objective & Risk Mitigated
 - **Closed Residual Risk:** Replaced stale hardcoded 5-repo / `20`-tool `CLUSTER_CONTRACTS` assertions in `tests/test_sbom_and_contracts.py` with a stdlib-only `spanskikh/cluster_manifest.json` loader and an embedded `28`-tool / `6`-service standalone CI fallback (including `telemetry-ops` `0.2.0` on `rhino` and `logistics-ops` `2.0.0`), eliminating cross-cluster contract drift without adding external dependencies or bumping `[project].version` (`2.0.0`).

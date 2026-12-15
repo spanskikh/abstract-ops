@@ -3,12 +3,13 @@ from __future__ import annotations
 import ast
 import json
 import os
+import re
 import subprocess
 import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 import z3
@@ -19,8 +20,10 @@ _DEFAULT_MANIFEST_PATH = (
 )
 HIPPO_BUDGET_GB = 24
 RHINO_BUDGET_GB = 16
+SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+_CR050_SELF_VERSION_FLOOR = "2.1.0"
 
-# NOTE: Standalone CI/Docker fallback snapshot matching spanskikh/cluster_manifest.json
+# NOTE: Standalone CI/Docker fallback floor matching spanskikh/cluster_manifest.json
 # so single-repo runs stay self-contained without depending on sandbox-init.
 _FALLBACK_MANIFEST: dict[str, Any] = {
     "schema_version": "1.0.0",
@@ -28,7 +31,7 @@ _FALLBACK_MANIFEST: dict[str, Any] = {
     "repos": {
         "sandbox-init": {
             "role": "orchestrator_mcp",
-            "version": "1.0.0",
+            "version": "1.4.0",
             "mcp_tools": (
                 "check_cluster_allocation",
                 "check_cluster_plan",
@@ -38,7 +41,7 @@ _FALLBACK_MANIFEST: dict[str, Any] = {
         },
         "abstract-ops": {
             "role": "product_mcp",
-            "version": "2.0.0",
+            "version": "2.1.0",
             "mcp_tools": (
                 "abstract_verify_cbom_pqc_readiness",
                 "audit_policy_ruleset",
@@ -47,7 +50,7 @@ _FALLBACK_MANIFEST: dict[str, Any] = {
         },
         "interview-ops": {
             "role": "product_mcp",
-            "version": "1.0.0",
+            "version": "1.1.0",
             "mcp_tools": (
                 "audit_cv_proposal",
                 "generate_verified_cv_claims",
@@ -56,7 +59,7 @@ _FALLBACK_MANIFEST: dict[str, Any] = {
         },
         "hostel-ops": {
             "role": "product_mcp",
-            "version": "1.0.0",
+            "version": "1.1.0",
             "mcp_tools": (
                 "audit_hostel_checkin",
                 "ingest_operator_checkin_note",
@@ -65,7 +68,7 @@ _FALLBACK_MANIFEST: dict[str, Any] = {
         },
         "logistics-ops": {
             "role": "product_mcp",
-            "version": "2.0.0",
+            "version": "2.1.0",
             "mcp_tools": (
                 "apply_order_webhook",
                 "classify_customs",
@@ -124,6 +127,99 @@ class ServiceContract:
     tools: tuple[str, ...]
 
 
+def _parse_semver(version: str) -> tuple[int, int, int]:
+    """Parse strict MAJOR.MINOR.PATCH SemVer into a comparable 3-int tuple.
+
+    Args:
+        version: Raw SemVer string to validate and parse.
+
+    Returns:
+        Comparable tuple of (major, minor, patch) integers.
+
+    Raises:
+        AssertionError: If version does not match strict MAJOR.MINOR.PATCH.
+    """
+    match = SEMVER_RE.fullmatch(version.strip())
+    assert match is not None, f"Invalid strict SemVer version: {version!r}"
+    return (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+
+
+def _assert_version_compatible(
+    actual_version: str,
+    expected_version: str,
+    source: Literal["live", "fallback"],
+    *,
+    repo_name: str = "repo",
+) -> None:
+    """Enforce exact SemVer match on live manifest or floor on fallback.
+
+    Args:
+        actual_version: Observed version string from pyproject.toml or fixture.
+        expected_version: Expected version string from manifest or fallback.
+        source: Provenance mode ("live" for ==, "fallback" for >= floor).
+        repo_name: Repository label included in failure diagnostics.
+
+    Raises:
+        AssertionError: If either version is invalid SemVer, source is invalid,
+            or the compatibility check fails.
+    """
+    assert source in ("live", "fallback"), f"Unsupported source: {source!r}"
+    actual_sv = _parse_semver(actual_version)
+    expected_sv = _parse_semver(expected_version)
+    if source == "live":
+        assert actual_sv == expected_sv, (
+            f"{repo_name}: pyproject {actual_version!r} != "
+            f"manifest {expected_version!r}"
+        )
+    else:
+        assert actual_sv >= expected_sv, (
+            f"{repo_name}: pyproject {actual_version!r} < "
+            f"fallback floor {expected_version!r}"
+        )
+
+
+def _load_cluster_manifest_with_source(
+    manifest_path: Path | None = None,
+) -> tuple[dict[str, Any], Literal["live", "fallback"]]:
+    """Load cluster_manifest.json via stdlib json with provenance tag.
+
+    Args:
+        manifest_path: Optional override path to cluster_manifest.json.
+
+    Returns:
+        Tuple of (validated manifest dictionary, "live" or "fallback").
+
+    Raises:
+        AssertionError: If an existing manifest file fails fail-closed checks.
+    """
+    target = _DEFAULT_MANIFEST_PATH if manifest_path is None else manifest_path
+    if not target.is_file():
+        return (_FALLBACK_MANIFEST, "fallback")
+
+    raw: object = json.loads(target.read_text(encoding="utf-8"))
+    assert isinstance(raw, dict), f"Manifest root must be a JSON object: {target}"
+    assert all(isinstance(k, str) for k in raw), "Manifest keys must be strings"
+    # INVARIANT: Narrow keys and required fields explicitly for mypy --strict.
+    manifest: dict[str, Any] = {str(k): v for k, v in raw.items()}
+    schema_version = manifest.get("schema_version")
+    assert isinstance(schema_version, str) and schema_version == "1.0.0"
+    total_tools = manifest.get("total_disjoint_tools")
+    assert isinstance(total_tools, int) and not isinstance(total_tools, bool)
+    repos = manifest.get("repos")
+    assert isinstance(repos, dict)
+    for svc_name in _CLUSTER_NODE_BUDGETS:
+        assert svc_name in repos, f"Manifest missing service: {svc_name}"
+        entry = repos[svc_name]
+        assert isinstance(entry, dict), f"Malformed repo entry: {svc_name}"
+        ver = entry.get("version")
+        assert isinstance(ver, str), f"Missing version for {svc_name}"
+        _parse_semver(ver)
+        raw_tools = entry.get("mcp_tools")
+        assert isinstance(raw_tools, (list, tuple))
+        assert all(isinstance(t, str) for t in raw_tools)
+    return (manifest, "live")
+
+
 def _load_cluster_manifest(manifest_path: Path | None = None) -> dict[str, Any]:
     """Load cluster_manifest.json via stdlib json, falling back when absent.
 
@@ -135,23 +231,9 @@ def _load_cluster_manifest(manifest_path: Path | None = None) -> dict[str, Any]:
         and repos entries.
 
     Raises:
-        AssertionError: If an existing manifest file fails fail-closed validation.
+        AssertionError: If an existing manifest file fails fail-closed checks.
     """
-    target = _DEFAULT_MANIFEST_PATH if manifest_path is None else manifest_path
-    if not target.is_file():
-        return _FALLBACK_MANIFEST
-
-    raw: object = json.loads(target.read_text(encoding="utf-8"))
-    assert isinstance(raw, dict), f"Manifest root must be a JSON object: {target}"
-    assert all(isinstance(k, str) for k in raw), "Manifest keys must be strings"
-    # INVARIANT: Narrow keys and required fields explicitly for mypy --strict.
-    manifest: dict[str, Any] = {str(k): v for k, v in raw.items()}
-    assert isinstance(manifest.get("schema_version"), str)
-    total_tools = manifest.get("total_disjoint_tools")
-    assert isinstance(total_tools, int) and not isinstance(total_tools, bool)
-    repos = manifest.get("repos")
-    assert isinstance(repos, dict)
-    return manifest
+    return _load_cluster_manifest_with_source(manifest_path)[0]
 
 
 def _build_cluster_contracts(
@@ -297,7 +379,12 @@ def _extract_mcp_tool_names(mod_file: Path) -> set[str]:
 @pytest.mark.ac("AC-01")
 def test_cross_cluster_z3_budget_and_namespace_disjointness() -> None:
     """Verify cluster Z3 RAM budgets, 28-tool disjointness, and sibling parity."""
-    manifest = _load_cluster_manifest()
+    manifest, source = _load_cluster_manifest_with_source()
+    expected_source = "live" if _DEFAULT_MANIFEST_PATH.is_file() else "fallback"
+    assert source == expected_source
+    sb_ver = str(manifest["repos"]["sandbox-init"]["version"])
+    assert _parse_semver(sb_ver) >= (1, 0, 0)
+
     contracts = _build_cluster_contracts(manifest)
     assert len(contracts) == 6
     assert _verify_cluster_budget_z3(contracts) == z3.sat
@@ -324,8 +411,11 @@ def test_cross_cluster_z3_budget_and_namespace_disjointness() -> None:
         if not candidate.is_dir():
             continue
         meta = tomllib.loads((candidate / "pyproject.toml").read_text(encoding="utf-8"))
-        expected_version = manifest["repos"][svc.name]["version"]
-        assert meta["project"]["version"] == expected_version
+        actual_version = str(meta["project"]["version"])
+        expected_version = str(manifest["repos"][svc.name]["version"])
+        _assert_version_compatible(
+            actual_version, expected_version, source, repo_name=svc.name
+        )
         assert meta["project"]["requires-python"] == ">=3.12"
         mcp_test = candidate / "tests/test_mcp_contracts.py"
         if mcp_test.is_file():
@@ -339,9 +429,18 @@ def test_cross_cluster_z3_budget_and_namespace_disjointness() -> None:
 
 
 @pytest.mark.ac("AC-02")
-def test_cluster_manifest_standalone_fallback_parity(tmp_path: Path) -> None:
-    """Verify standalone missing-manifest fallback and live hub parity."""
-    fallback = _load_cluster_manifest(tmp_path / "missing_manifest.json")
+def test_cluster_manifest_standalone_fallback_parity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify standalone CI fallback, forward SemVer floors, and live parity."""
+    real_manifest_path = _DEFAULT_MANIFEST_PATH
+    missing_path = tmp_path / "missing_manifest.json"
+    monkeypatch.setattr(
+        sys.modules[__name__], "_DEFAULT_MANIFEST_PATH", missing_path
+    )
+    fallback, fb_source = _load_cluster_manifest_with_source()
+    assert fb_source == "fallback"
     assert fallback["schema_version"] == "1.0.0"
     assert fallback["total_disjoint_tools"] == 28
     contracts = _build_cluster_contracts(fallback)
@@ -351,14 +450,116 @@ def test_cluster_manifest_standalone_fallback_parity(tmp_path: Path) -> None:
     all_tools = [tool for svc in contracts for tool in svc.tools]
     assert len(all_tools) == len(set(all_tools)) == 28
 
-    if _DEFAULT_MANIFEST_PATH.is_file():
-        live = _load_cluster_manifest(_DEFAULT_MANIFEST_PATH)
+    fb_sb_ver = str(fallback["repos"]["sandbox-init"]["version"])
+    assert _parse_semver(fb_sb_ver) >= (1, 0, 0)
+    # INVARIANT: Standalone fallback accepts future minor/major bumps (>= floor).
+    _assert_version_compatible("1.9.0", fb_sb_ver, "fallback", repo_name="sandbox-init")
+    _assert_version_compatible("2.0.0", fb_sb_ver, "fallback", repo_name="sandbox-init")
+
+    # NOTE: Synthetic live manifest confirms dynamic resolution without hardcoding.
+    bumped_repos = {
+        name: {**entry, "mcp_tools": list(entry["mcp_tools"])}
+        for name, entry in fallback["repos"].items()
+    }
+    bumped_repos["sandbox-init"]["version"] = "1.9.0"
+    bumped_path = tmp_path / "bumped_manifest.json"
+    bumped_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "1.0.0",
+                "total_disjoint_tools": 28,
+                "repos": bumped_repos,
+            }
+        ),
+        encoding="utf-8",
+    )
+    bumped, bumped_src = _load_cluster_manifest_with_source(bumped_path)
+    assert bumped_src == "live"
+    assert bumped["repos"]["sandbox-init"]["version"] == "1.9.0"
+    _assert_version_compatible("1.9.0", "1.9.0", "live", repo_name="sandbox-init")
+    with pytest.raises(AssertionError):
+        _assert_version_compatible("1.3.0", "1.9.0", "live", repo_name="sandbox-init")
+
+    # INVARIANT: Regressions below floor and malformed SemVer strings fail closed.
+    with pytest.raises(AssertionError):
+        _assert_version_compatible(
+            "0.9.0", fb_sb_ver, "fallback", repo_name="sandbox-init"
+        )
+    for bad_ver in ("1.0", "1.4", "v1.0.0", ""):
+        with pytest.raises(AssertionError, match="Invalid strict SemVer"):
+            _assert_version_compatible(
+                bad_ver, fb_sb_ver, "fallback", repo_name="sandbox-init"
+            )
+
+    if real_manifest_path.is_file():
+        live, live_source = _load_cluster_manifest_with_source(real_manifest_path)
+        assert live_source == "live"
         assert fallback["total_disjoint_tools"] == live["total_disjoint_tools"]
         for svc_name in _CLUSTER_NODE_BUDGETS:
             fb_repo = fallback["repos"][svc_name]
             live_repo = live["repos"][svc_name]
-            assert fb_repo["version"] == live_repo["version"]
+            assert _parse_semver(str(live_repo["version"])) >= _parse_semver(
+                str(fb_repo["version"])
+            )
             assert set(fb_repo["mcp_tools"]) == set(live_repo["mcp_tools"])
+
+
+@pytest.mark.ac("AC-03")
+def test_manifest_fail_closed_and_cr050_sibling_version_sync(tmp_path: Path) -> None:
+    """Verify fail-closed manifest parsing and CR-050 CAPA-025 version bump."""
+    bad_json = tmp_path / "non_object.json"
+    bad_json.write_text("[]", encoding="utf-8")
+    with pytest.raises(AssertionError, match="JSON object"):
+        _load_cluster_manifest_with_source(bad_json)
+
+    bad_ver_repos = {
+        name: {**entry, "mcp_tools": list(entry["mcp_tools"])}
+        for name, entry in _FALLBACK_MANIFEST["repos"].items()
+    }
+    bad_ver_repos["sandbox-init"]["version"] = "v1.4.0"
+    bad_ver_path = tmp_path / "bad_semver.json"
+    bad_ver_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "1.0.0",
+                "total_disjoint_tools": 28,
+                "repos": bad_ver_repos,
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(AssertionError, match="Invalid strict SemVer"):
+        _load_cluster_manifest_with_source(bad_ver_path)
+
+    missing_svc_repos = {
+        name: {**entry, "mcp_tools": list(entry["mcp_tools"])}
+        for name, entry in _FALLBACK_MANIFEST["repos"].items()
+        if name != "telemetry-ops"
+    }
+    missing_svc_path = tmp_path / "missing_svc.json"
+    missing_svc_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "1.0.0",
+                "total_disjoint_tools": 28,
+                "repos": missing_svc_repos,
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(AssertionError, match="Manifest missing service"):
+        _load_cluster_manifest_with_source(missing_svc_path)
+
+    meta = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    self_name = str(meta["project"]["name"])
+    actual_ver = str(meta["project"]["version"])
+    assert _parse_semver(actual_ver) >= _parse_semver(_CR050_SELF_VERSION_FLOOR), (
+        f"{self_name}: pyproject {actual_ver!r} < CR-050 floor "
+        f"{_CR050_SELF_VERSION_FLOOR!r}"
+    )
+    manifest, source = _load_cluster_manifest_with_source()
+    expected_ver = str(manifest["repos"][self_name]["version"])
+    _assert_version_compatible(actual_ver, expected_ver, source, repo_name=self_name)
 
 
 @pytest.mark.ac("AC-03")

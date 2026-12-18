@@ -2,6 +2,16 @@
 
 All notable changes and formal Change Requests (CRs) for `abstract-ops` are documented in this file.
 
+## [2.4.0] - 2026-12-18 — FEAT-022: Clean CEGIS Trajectory Condensation & SFT Exporter
+
+### Added
+- `src/abstract_ops/contracts.py`, `src/abstract_ops/store.py`, & `src/abstract_ops/cegis.py` (`f2820b7`): Added `POLICY_SYNTHESIS_SYSTEM_PROMPT`, `CegisAttemptRecord`, idempotent DuckDB `cegis_attempts` persistence, and per-attempt CEGIS trajectory recording for converged runs.
+- `src/abstract_ops/sft_exporter.py` (`f2820b7`): Read-only DuckDB CEGIS trajectory condensation (`attempt_1.prompt -> attempt_N.output`) emitting deterministic `ChatML` JSONL datasets and SHA-256 manifests with fail-closed leakage guards (`LEAK_COUNTEREXAMPLE`, `LEAK_SOLVER_DIAGNOSTIC`, `LEAK_HOST_PATH`, `LEAK_SECRET`, `LEAK_STRUCTURAL`).
+- `tests/test_sft_exporter.py` (`f2820b7`): Added 50 offline contract, condensation, leakage-guard, and determinism tests (`140` total offline tests).
+
+### Changed
+- `pyproject.toml`, `src/abstract_ops/__init__.py`, & `CHANGELOG.md`: Synchronized `CAPA-025` minor release bump `2.3.0 -> 2.4.0`.
+
 ## [2.3.0] - 2026-12-18 — FEAT-035: Z3-Bounded PQC/CBOM Waiver Queue & HITL UI
 
 ### Added

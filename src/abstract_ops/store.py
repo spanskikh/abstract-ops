@@ -10,7 +10,20 @@ from typing import TypeVar
 import duckdb
 
 from abstract_ops.cbom_contracts import MigrationReadinessRow, PqcAuditVerdict
-from abstract_ops.contracts import PolicyAuditVerdict
+from abstract_ops.contracts import CegisAttemptRecord, PolicyAuditVerdict
+
+_CEGIS_ATTEMPTS_MIGRATION_COLS: tuple[tuple[str, str], ...] = (
+    ("ts", "TIMESTAMP DEFAULT current_timestamp"),
+    ("run_id", "VARCHAR"),
+    ("attempt_index", "INTEGER"),
+    ("policy_name", "VARCHAR"),
+    ("model_name", "VARCHAR"),
+    ("system_prompt", "VARCHAR"),
+    ("prompt", "VARCHAR"),
+    ("output_json", "VARCHAR"),
+    ("status", "VARCHAR"),
+    ("converged", "BOOLEAN"),
+)
 
 _T = TypeVar("_T")
 _PATH_LOCKS_GUARD = threading.Lock()
@@ -99,6 +112,32 @@ class PolicyAuditStore:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS cegis_attempts (
+                ts TIMESTAMP DEFAULT current_timestamp,
+                run_id VARCHAR NOT NULL,
+                attempt_index INTEGER NOT NULL,
+                policy_name VARCHAR NOT NULL,
+                model_name VARCHAR NOT NULL,
+                system_prompt VARCHAR NOT NULL,
+                prompt VARCHAR NOT NULL,
+                output_json VARCHAR,
+                status VARCHAR NOT NULL,
+                converged BOOLEAN NOT NULL
+            )
+            """
+        )
+        # INVARIANT: CAPA-001 idempotent additive column check via PRAGMA table_info.
+        existing_cols = {
+            str(row[1])
+            for row in conn.execute("PRAGMA table_info('cegis_attempts')").fetchall()
+        }
+        for col_name, col_ddl in _CEGIS_ATTEMPTS_MIGRATION_COLS:
+            if col_name not in existing_cols:
+                conn.execute(
+                    f"ALTER TABLE cegis_attempts ADD COLUMN {col_name} {col_ddl}"
+                )
 
     def _run_with_conn(
         self,
@@ -197,6 +236,55 @@ class PolicyAuditStore:
     def count_cegis_benchmarks(self) -> int:
         def _query(conn: duckdb.DuckDBPyConnection) -> int:
             row = conn.execute("SELECT COUNT(*) FROM cegis_benchmarks").fetchone()
+            return int(row[0]) if row else 0
+
+        return self._run_with_conn(_query)
+
+    def record_cegis_attempt(self, attempt: CegisAttemptRecord) -> None:
+        """Persist one raw CEGIS synthesis attempt into cegis_attempts."""
+
+        def _insert(conn: duckdb.DuckDBPyConnection) -> None:
+            conn.execute(
+                """
+                INSERT INTO cegis_attempts (
+                    run_id,
+                    attempt_index,
+                    policy_name,
+                    model_name,
+                    system_prompt,
+                    prompt,
+                    output_json,
+                    status,
+                    converged
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    attempt.run_id,
+                    attempt.attempt_index,
+                    attempt.policy_name,
+                    attempt.model_name,
+                    attempt.system_prompt,
+                    attempt.prompt,
+                    attempt.output_json,
+                    attempt.status,
+                    attempt.converged,
+                ],
+            )
+
+        self._run_with_conn(_insert)
+
+    def count_cegis_attempts(self, run_id: str | None = None) -> int:
+        """Return persisted CEGIS attempt count (optionally filtered by run_id)."""
+
+        def _query(conn: duckdb.DuckDBPyConnection) -> int:
+            if run_id is None:
+                row = conn.execute("SELECT COUNT(*) FROM cegis_attempts").fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT COUNT(*) FROM cegis_attempts WHERE run_id = ?",
+                    [run_id],
+                ).fetchone()
             return int(row[0]) if row else 0
 
         return self._run_with_conn(_query)

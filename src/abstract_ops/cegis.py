@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import json
 import os
+import uuid
 from dataclasses import dataclass
 from typing import Any
 
@@ -12,6 +13,8 @@ from pydantic import ValidationError
 
 from abstract_ops.contracts import (
     DEFAULT_MAX_ITERS,
+    POLICY_SYNTHESIS_SYSTEM_PROMPT,
+    CegisAttemptRecord,
     PolicyAuditVerdict,
     RuleSetProposal,
 )
@@ -31,31 +34,28 @@ class PolicyCegisResult:
     history: list[PolicyAuditVerdict]
 
 
-async def _synthesize_ruleset(
+def _build_user_prompt(specification: str, feedback: list[str]) -> str:
+    """Build deterministic CEGIS user prompt from specification and Z3 feedback."""
+    user_prompt = f"Specification:\n{specification}\n"
+    if feedback:
+        joined = "\n".join(
+            f"- Iteration {i + 1}: {msg}" for i, msg in enumerate(feedback)
+        )
+        user_prompt += f"\nZ3 Formal Counterexamples to fix:\n{joined}\n"
+    return user_prompt
+
+
+async def _request_ruleset_content(
     client: httpx.AsyncClient,
     ollama_url: str,
     model: str,
-    specification: str,
-    feedback: list[str],
+    user_prompt: str,
     seed: int = 42,
-) -> RuleSetProposal:
-    system_prompt = (
-        "You are a formal policy engineer. Generate a JSON RuleSetProposal "
-        "matching the schema. Available fields: clearance_level (int 1..5), "
-        "is_external (bool), amount (int 0..1000000), mfa_verified (bool). "
-        "Avoid overlapping ALLOW/DENY rules at the same priority, dead or "
-        "shadowed rules under priority precedence, and NEVER allow "
-        "is_external==true when mfa_verified==false."
-    )
-    user_prompt = f"Specification:\n{specification}\n"
-    if feedback:
-        joined = "\n".join(f"- Iteration {i + 1}: {msg}" for i, msg in enumerate(feedback))
-        user_prompt += f"\nZ3 Formal Counterexamples to fix:\n{joined}\n"
-
+) -> str:
     payload: dict[str, Any] = {
         "model": model,
         "messages": [
-            {"role": "system", "content": system_prompt},
+            {"role": "system", "content": POLICY_SYNTHESIS_SYSTEM_PROMPT},
             {"role": "user", "content": user_prompt},
         ],
         "stream": False,
@@ -64,7 +64,29 @@ async def _synthesize_ruleset(
     }
     resp = await client.post(f"{ollama_url}/api/chat", json=payload, timeout=120.0)
     resp.raise_for_status()
-    return RuleSetProposal.model_validate_json(resp.json()["message"]["content"])
+    content = resp.json()["message"]["content"]
+    if not isinstance(content, str):
+        raise TypeError(f"Expected string message content, got {type(content).__name__}")
+    return content
+
+
+async def _synthesize_ruleset(
+    client: httpx.AsyncClient,
+    ollama_url: str,
+    model: str,
+    specification: str,
+    feedback: list[str],
+    seed: int = 42,
+) -> RuleSetProposal:
+    user_prompt = _build_user_prompt(specification, feedback)
+    raw_content = await _request_ruleset_content(
+        client=client,
+        ollama_url=ollama_url,
+        model=model,
+        user_prompt=user_prompt,
+        seed=seed,
+    )
+    return RuleSetProposal.model_validate_json(raw_content)
 
 
 async def run_policy_cegis(
@@ -74,7 +96,10 @@ async def run_policy_cegis(
     ollama_url: str = DEFAULT_OLLAMA_URL,
     model: str = DEFAULT_MODEL,
     transport: httpx.AsyncBaseTransport | None = None,
+    run_id: str | None = None,
 ) -> PolicyCegisResult:
+    """Run bounded CEGIS policy synthesis and persist audits plus attempt traces."""
+    active_run_id = run_id if run_id else uuid.uuid4().hex
     feedback: list[str] = []
     history: list[PolicyAuditVerdict] = []
     last_ruleset: RuleSetProposal | None = None
@@ -83,28 +108,65 @@ async def run_policy_cegis(
     try:
         async with httpx.AsyncClient(transport=transport) as client:
             for step in range(max_iters):
+                attempt_index = step + 1
+                user_prompt = _build_user_prompt(specification, feedback)
+                raw_content: str | None = None
                 try:
-                    ruleset = await _synthesize_ruleset(
+                    raw_content = await _request_ruleset_content(
                         client=client,
                         ollama_url=ollama_url,
                         model=model,
-                        specification=specification,
-                        feedback=feedback,
+                        user_prompt=user_prompt,
                         seed=42 + step,
                     )
-                except (ValidationError, json.JSONDecodeError, KeyError) as exc:
+                    ruleset = RuleSetProposal.model_validate_json(raw_content)
+                except (
+                    ValidationError,
+                    json.JSONDecodeError,
+                    KeyError,
+                    TypeError,
+                ) as exc:
+                    await asyncio.to_thread(
+                        store.record_cegis_attempt,
+                        CegisAttemptRecord(
+                            run_id=active_run_id,
+                            attempt_index=attempt_index,
+                            policy_name="unknown",
+                            model_name=model,
+                            system_prompt=POLICY_SYNTHESIS_SYSTEM_PROMPT,
+                            prompt=user_prompt,
+                            output_json=raw_content,
+                            status="SCHEMA_ERROR",
+                            converged=False,
+                        ),
+                    )
                     feedback.append(f"Schema/JSON error: {exc}")
                     continue
 
                 last_ruleset = ruleset
                 verdict = verify_policy_ruleset(ruleset)
                 await asyncio.to_thread(store.record, verdict)
+                converged = verdict.status == "SAT"
+                await asyncio.to_thread(
+                    store.record_cegis_attempt,
+                    CegisAttemptRecord(
+                        run_id=active_run_id,
+                        attempt_index=attempt_index,
+                        policy_name=ruleset.policy_name,
+                        model_name=model,
+                        system_prompt=POLICY_SYNTHESIS_SYSTEM_PROMPT,
+                        prompt=user_prompt,
+                        output_json=raw_content,
+                        status=verdict.status,
+                        converged=converged,
+                    ),
+                )
                 history.append(verdict)
 
-                if verdict.status == "SAT":
+                if converged:
                     return PolicyCegisResult(
                         converged=True,
-                        iterations=step + 1,
+                        iterations=attempt_index,
                         final_verdict=verdict,
                         final_ruleset=ruleset,
                         history=history,

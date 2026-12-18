@@ -2,6 +2,16 @@
 
 All notable changes and formal Change Requests (CRs) for `abstract-ops` are documented in this file.
 
+## [2.3.0] - 2026-12-18 — FEAT-035: Z3-Bounded PQC/CBOM Waiver Queue & HITL UI
+
+### Added
+- `src/abstract_ops/waivers.py`: Strict Pydantic v2 `WaiverRequest`/`WaiverVerdict`/`WaiverRecord` contracts and Z3 evaluator enforcing the `inv_pqc_waiver_hard_floor` rule (unconditionally blocking waivers for `inv_pqc_01` / `PQC-INV-01` broken primitives) and bounded 180-day horizon (`evaluation_date < expires_on <= evaluation_date + 180d`).
+- `src/abstract_ops/waiver_server.py`: Zero-dependency stdlib loopback (`127.0.0.1`) HITL queue server reading `cbom_pqc_audits` with `read_only=True`, appending validated decisions to JSONL with server-generated UTC ISO-8601 timestamps, returning `409 Conflict` on hard-floor violations, and HTML-escaping rendered output.
+- `tests/test_pqc_waiver_queue.py`: 8 contract/adversarial tests covering Z3 hard-floor, horizon bounds, strict validation, and XSS escaping (`91` total offline tests).
+
+### Changed
+- `pyproject.toml`, `src/abstract_ops/__init__.py`, & `CHANGELOG.md`: Minor release bump `2.2.0 -> 2.3.0`.
+
 ## [2.2.0] - 2026-12-15 — CR-052: Read-Only PQC & EU AI Act Posture Reporting Surface (FEAT-033)
 ### Objective & Risk Mitigated
 - **Closed Residual Risk:** Added standardized `ClusterDomainReport` v1.0.0 read-only DuckDB exporter (`export_pqc_posture_report`) surfacing PQC crypto-debt and UNSAT policy alerts without mutating `PolicyAuditStore` files or acquiring write locks.

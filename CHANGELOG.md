@@ -2,6 +2,15 @@
 
 All notable changes and formal Change Requests (CRs) for `abstract-ops` are documented in this file.
 
+## [2.5.0] - 2026-12-18 — FEAT-027: Deliberate `UNSAT` Policy Abstention Benchmark Suite
+
+### Added
+- `src/abstract_ops/unsat_abstention.py`: Strict Pydantic v2 `UnsatBenchmarkCase` / `AbstentionVerdict` contracts (`extra="forbid"`, `frozen=True`), 12-case `UNSAT_CORPUS` across 4 contradiction families (`domain_contradiction`, `mfa_security_paradox`, `priority_effect_deadlock`, `impossible_coverage_partition`), formal Z3 `unsat_core=True` prover `verify_unsat_case()`, fail-closed evaluator `evaluate_abstention()` (`ABSTAINED_UNSAT` vs. `FABRICATED_SAT_BLOCKED`), and `--format json` CLI entrypoint.
+- `tests/test_unsat_abstention.py`: Added 6 offline contract, Z3 `UNSAT` proof, 0 false-`SAT`, and abstention tests (`146` total offline tests; `3` MCP tools unchanged).
+
+### Changed
+- `pyproject.toml`, `src/abstract_ops/__init__.py`, & `CHANGELOG.md`: Synchronized `CAPA-025` minor release bump `2.4.0 -> 2.5.0`.
+
 ## [2.4.0] - 2026-12-18 — FEAT-022: Clean CEGIS Trajectory Condensation & SFT Exporter
 
 ### Added

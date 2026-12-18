@@ -2,6 +2,20 @@
 
 All notable changes and formal Change Requests (CRs) for `abstract-ops` are documented in this file.
 
+## [2.2.0] - 2026-12-15 — CR-052: Read-Only PQC & EU AI Act Posture Reporting Surface (FEAT-033)
+### Objective & Risk Mitigated
+- **Closed Residual Risk:** Added standardized `ClusterDomainReport` v1.0.0 read-only DuckDB exporter (`export_pqc_posture_report`) surfacing PQC crypto-debt and UNSAT policy alerts without mutating `PolicyAuditStore` files or acquiring write locks.
+- **Traceability:** Change Request `CR-052` (`FEAT-033`, `CAPA-025`, `CAPA-022`).
+
+### Added & Changed
+- `src/abstract_ops/reporting.py` & `tests/test_reporting.py` (`AC-04`): Repo-local `ClusterDomainReport` (`extra="forbid"`, `schema_version="1.0.0"`) and `export_pqc_posture_report()` querying `cbom_pqc_audits`, `policy_audits`, and `cegis_benchmarks` strictly with `read_only=True` and safe `NO_DATA` fallback.
+- `pyproject.toml`, `src/abstract_ops/__init__.py`, & `CHANGELOG.md`: Synchronized `CAPA-025` minor bump `2.1.0 -> 2.2.0`.
+
+### Verification Evidence
+- `./scripts/run_logged.sh cr052_ruff -- .venv/bin/ruff check src tests`: `All checks passed!` (`EXIT_CODE: 0`).
+- `./scripts/run_logged.sh cr052_mypy -- .venv/bin/mypy src tests --strict`: `Success: no issues found in 21 source files` (`EXIT_CODE: 0`).
+- `.venv/bin/pytest -v -m "not integration"`: `82 passed, 1 deselected` (`EXIT_CODE: 0`).
+
 ## [2.1.0] - 2026-12-14 — CR-050: Manifest-Driven Cluster Version & Contract Sync (`CAPA-026`, `CAPA-025`)
 ### Objective & Risk Mitigated
 - **Closed Residual Risk:** Replaced brittle fallback-vs-live version equality checks and stale `sandbox-init` version assumptions in `tests/test_sbom_and_contracts.py` with stdlib-only dynamic `spanskikh/cluster_manifest.json` resolution paired with a forward-compatible SemVer-floor standalone CI fallback (`>=` on fallback, exact `==` on live manifest), preventing recurring `CAPA-025` minor-bump cascades across sibling repositories.
